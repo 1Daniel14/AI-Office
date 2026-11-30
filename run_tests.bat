@@ -6,7 +6,7 @@ uv run --no-project --python 3.12 --with-requirements requirements.txt python -m
 if errorlevel 1 goto :fail
 echo.
 echo === JavaScript: синтаксис ===
-for %%f in (game.js integrations\*.js integrations\common\*.js integrations\claude\*.js integrations\gemini\*.js integrations\browser-extension\*.js tests\js\*.js tests\e2e\*.js) do (
+for %%f in (game.js sound.js editor.js progression.js integrations\*.js integrations\common\*.js integrations\claude\*.js integrations\gemini\*.js integrations\browser-extension\*.js tests\js\*.js tests\e2e\*.js) do (
   node --check "%%f" || goto :fail
 )
 echo === JavaScript: тести ===

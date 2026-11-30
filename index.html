@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8">
-<title>AI OFFICE v2.1.1</title>
+<title>AI OFFICE v2.7</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
   html, body { margin: 0; height: 100%; background: #120e1a; overflow: hidden; user-select: none;
@@ -11,63 +11,179 @@
   #screen { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block;
     image-rendering: pixelated; image-rendering: crisp-edges; }
 
-  /* ---- Stardew-подібна панель ---- */
-  #panel { position: fixed; top: 10px; right: 10px; width: 312px; max-height: calc(100vh - 20px); overflow-y: auto;
-    background: #f6e2b3; color: #4a2812; font-size: 12px; border: 4px solid #6b3a1c;
+  /* ---- Stardew-подібна панель (v2.5: вкладки, контрастне «чорнило» на теплому пергаменті) ---- */
+  :root { --ink: #3a1f0e; --ink2: #5e3a1e; --muted: #6e4a2a; --parch: #f8e7bd; --parch2: #fdf1d4; --wood: #6b3a1c; --wood2: #c99a55; }
+  #panel { position: fixed; top: 10px; right: 10px; width: 324px; max-height: calc(100vh - 20px); overflow-y: auto;
+    background: var(--parch); color: var(--ink); font-size: 12px; line-height: 1.4; border: 4px solid var(--wood);
     box-shadow: 0 0 0 2px #2a160a, inset 0 0 0 2px #fff3cf, 5px 6px 0 rgba(0,0,0,.35); }
-  #panel.hidden, #mini.hidden { display: none; }
+  #panel.hidden, #mini.hidden, .hidden { display: none !important; }
   .ph { display: flex; align-items: center; gap: 6px; padding: 6px 8px; background: #d9a55f;
-    border-bottom: 3px solid #6b3a1c; font-weight: bold; position: sticky; top: 0; z-index: 2; }
+    border-bottom: 3px solid var(--wood); font-weight: bold; position: sticky; top: 0; z-index: 3; }
   .ph .title { flex: 1; letter-spacing: 1px; }
-  #conn { font-size: 10px; padding: 1px 5px; border: 2px solid #6b3a1c; background: #f6e2b3; }
+  #conn { font-size: 10px; padding: 1px 5px; border: 2px solid var(--wood); background: var(--parch); }
   #conn.on { color: #1f6b2a; } #conn.off { color: #9a2a1a; }
-  .pb { padding: 8px; }
-  .sec { margin: 10px 0 4px; font-weight: bold; text-transform: uppercase; font-size: 11px; color: #7a3e14;
-    border-bottom: 2px dashed #c99a55; padding-bottom: 2px; }
-  .btn { background: #e8c584; border: 2px solid #6b3a1c; color: #4a2812; font: inherit; font-size: 11px;
-    padding: 3px 6px; cursor: pointer; box-shadow: inset -2px -2px 0 #c99a55, inset 2px 2px 0 #fbe6b8; }
+  /* вкладки — прилипають під заголовком; перемикання лише CSS-класами (id елементів не змінюються) */
+  .tabs { display: flex; gap: 3px; padding: 5px 6px 0; background: #e4b878; border-bottom: 3px solid var(--wood);
+    position: sticky; top: 33px; z-index: 2; }
+  .tab { flex: 1; font: inherit; font-size: 11px; font-weight: bold; color: var(--ink2); cursor: pointer; padding: 4px 2px 5px;
+    background: #d9a55f; border: 2px solid var(--wood); border-bottom: none; box-shadow: inset 2px 2px 0 #eec488; white-space: nowrap; }
+  .tab:hover { background: #e8bd7c; }
+  .tab.on { background: var(--parch); color: var(--ink); margin-bottom: -3px; padding-bottom: 8px; box-shadow: inset 2px 2px 0 #fff6d8; }
+  .tab-pane { display: none; } .tab-pane.active { display: block; }
+  .pb { padding: 8px 9px 10px; }
+  .sec { margin: 12px 0 6px; font-weight: bold; text-transform: uppercase; font-size: 11px; color: #6e3210; letter-spacing: .5px;
+    border-bottom: 2px dashed var(--wood2); padding-bottom: 2px; }
+  .pb > .sec:first-child { margin-top: 2px; }
+  .btn { background: #e8c584; border: 2px solid var(--wood); color: var(--ink); font: inherit; font-size: 11px;
+    padding: 3px 6px; cursor: pointer; box-shadow: inset -2px -2px 0 var(--wood2), inset 2px 2px 0 #fbe6b8; }
   .btn:hover { background: #f0d49a; }
-  .btn:active { box-shadow: inset 2px 2px 0 #c99a55; }
+  .btn:active { box-shadow: inset 2px 2px 0 var(--wood2); }
   .btn.on { background: #e07a3a; color: #fff; box-shadow: inset -2px -2px 0 #a84e20, inset 2px 2px 0 #f6a06a; }
-  .btn:disabled { opacity: .55; cursor: default; }
+  .btn:disabled { opacity: .5; cursor: default; }
   .seg { display: flex; gap: 3px; flex-wrap: wrap; }
   .seg .btn { flex: 1; }
-  .agent { border: 2px solid #c99a55; background: #fbeccb; padding: 5px; margin-bottom: 6px; }
-  .arow { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
-  .arow b { flex: 1; }
-  .dot { width: 10px; height: 10px; background: var(--c); border: 2px solid #2a160a; box-shadow: 0 0 6px var(--g); }
-  .st { font-size: 10px; padding: 1px 4px; border: 2px solid #6b3a1c; background: #fff3cf; }
-  .st.work { background: #7bd389; } .st.raid { background: #f08a7a; }
-  .arow2 { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
-  .info { flex: 1; font-size: 10px; color: #7a5a3a; line-height: 1.25; }
-  .fire { white-space: nowrap; }
-  /* v2.1: фактичний стан ШІ з трекера */
-  .ai-row { display: flex; align-items: center; gap: 5px; margin-top: 5px; font-size: 10px; }
-  .ai-st { padding: 1px 4px; border: 2px solid #6b3a1c; background: #fff3cf; font-weight: bold; white-space: nowrap; }
+  .row2 { margin-top: 5px; }
+
+  /* ---- картки агентів ---- */
+  .agent { border: 2px solid var(--wood2); background: var(--parch2); padding: 7px 8px; margin-bottom: 8px;
+    box-shadow: inset 0 0 0 1px #fff8e6, 2px 2px 0 rgba(107,58,28,.18); }
+  .arow { display: flex; align-items: center; gap: 7px; margin-bottom: 6px; }
+  .arow b { flex: 1; font-size: 13px; letter-spacing: .5px; }
+  .dot { width: 10px; height: 10px; background: var(--c); border: 2px solid #2a160a; box-shadow: 0 0 6px var(--g); flex: none; }
+  .ai-st { padding: 1px 6px; border: 2px solid var(--wood); background: #fff3cf; font-weight: bold; white-space: nowrap; font-size: 11px; }
   .ai-st.work { background: #7bd389; } .ai-st.tool { background: #8ac6e8; } .ai-st.wait { background: #f3d36b; }
-  .ai-st.err { background: #f08a7a; } .ai-st.off { background: #cdb894; color: #6a5236; }
-  .ai-tm { font-weight: bold; letter-spacing: 1px; color: #4a2812; white-space: nowrap; }
-  .ai-ses { margin-left: auto; color: #7a5a3a; white-space: nowrap; }
-  .ai-src { font-size: 10px; color: #7a5a3a; margin-top: 3px; }
-  .ai-conf { padding: 0 3px; border: 1px solid #c99a55; }
-  .ai-conf.exact { background: #d6f0c8; color: #1f6b2a; border-color: #5a9a4a; }
-  .integ { font-size: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 3px 0;
-    border-bottom: 1px dashed #e0c08a; }
-  .integ b { flex: 0 0 118px; } .integ-ago { color: #7a5a3a; margin-left: auto; }
-  .integ-hint { flex-basis: 100%; color: #8a6a4a; font-size: 9px; }
-  .integ-off { font-size: 10px; color: #8a6a4a; }
-  .ai-conf.est { background: #fbe0b0; color: #8a4a12; border-color: #c99a55; }
-  .rm { padding: 0 5px; }
+  .ai-st.think { background: #c6a8f0; }
+  .ai-st.err, .ai-st.raid { background: #f08a7a; } .ai-st.off { background: #cdb894; color: #5a4226; }
+  .tele { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 11px; color: var(--ink2); }
+  .ai-tm { font-weight: bold; letter-spacing: 1px; color: var(--ink); white-space: nowrap; }
+  .ai-conf { padding: 0 5px; border: 1px solid var(--wood2); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
+  .ai-conf.exact { background: #d6f0c8; color: #1f5a22; border-color: #5a9a4a; }
+  .ai-conf.est { background: #fbe0b0; color: #7a3a0a; border-color: #c99a55; }
+  .ai-ses { margin-left: auto; color: var(--muted); white-space: nowrap; font-size: 10px; }
+  .info { font-size: 11px; color: var(--muted); margin-top: 3px; min-height: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .afoot { display: flex; justify-content: flex-end; gap: 4px; margin-top: 6px; padding-top: 6px; border-top: 1px dashed #e0c08a; }
+  .btn.rst { white-space: nowrap; }
+  .btn.fire { background: #f2c2a8; color: #7a1e10; border-color: #8a2e1a; box-shadow: inset -2px -2px 0 #d08a6a, inset 2px 2px 0 #fbe0d0; white-space: nowrap; }
+  .btn.fire:hover { background: #f6d2bc; }
+  .rm { padding: 0 6px; }
   .addrow { display: flex; gap: 4px; align-items: center; }
   .addrow input[type=text] { flex: 1; min-width: 0; font: inherit; font-size: 11px; padding: 3px 4px;
-    border: 2px solid #6b3a1c; background: #fff8e4; color: #4a2812; text-transform: uppercase; }
-  .addrow input[type=color] { width: 28px; height: 24px; padding: 0; border: 2px solid #6b3a1c; background: none; }
-  .hint { font-size: 10px; color: #8a6a4a; margin-top: 8px; line-height: 1.35; }
+    border: 2px solid var(--wood); background: #fff8e4; color: var(--ink); text-transform: uppercase; }
+  .addrow input[type=color] { width: 28px; height: 24px; padding: 0; border: 2px solid var(--wood); background: none; }
+  .addrow select { flex: 1; min-width: 0; font: inherit; font-size: 11px; padding: 2px; border: 2px solid var(--wood); background: #fff8e4; color: var(--ink); }
+
+  /* ---- інтеграції: рівні однорядкові позиції, деталі — у підказці ---- */
+  .integ { font-size: 11px; display: grid; grid-template-columns: 1fr auto 76px; align-items: center; gap: 6px; padding: 4px 0;
+    border-bottom: 1px dashed #e0c08a; cursor: help; }
+  .integ b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .integ .ai-st { font-size: 10px; }
+  .integ-ago { color: var(--muted); text-align: right; white-space: nowrap; font-size: 10px; }
+  .integ-off { font-size: 11px; color: var(--muted); }
+  .hint { font-size: 11px; color: var(--ink2); margin-top: 6px; line-height: 1.5; padding: 6px 7px; background: var(--parch2);
+    border: 2px dashed var(--wood2); }
+  .hint p { margin: 0 0 4px; } .hint p:last-child { margin: 0; }
   #winbtns { display: none; gap: 3px; }
   #winbtns.show { display: flex; }
   #mini { position: fixed; top: 10px; right: 10px; width: 44px; height: 44px; font-size: 22px; padding: 0;
-    border: 4px solid #6b3a1c; box-shadow: 0 0 0 2px #2a160a, 4px 5px 0 rgba(0,0,0,.35); }
-  #panel::-webkit-scrollbar { width: 8px; } #panel::-webkit-scrollbar-thumb { background: #c99a55; }
+    border: 4px solid var(--wood); box-shadow: 0 0 0 2px #2a160a, 4px 5px 0 rgba(0,0,0,.35); }
+  #panel::-webkit-scrollbar { width: 8px; } #panel::-webkit-scrollbar-thumb { background: var(--wood2); }
+
+  /* ---- v2.4: події, репліки, звук ---- */
+  .onote { font-size: 11px; color: var(--ink2); min-height: 14px; margin-top: 4px; line-height: 1.35; }
+  .onote.err { color: #9a2a1a; font-weight: bold; }
+  .volrow { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 11px; }
+  .volrow input[type=range] { flex: 1; min-width: 0; accent-color: #e07a3a; height: 14px; cursor: pointer; }
+  .volrow input[type=range]:disabled { opacity: .5; cursor: default; }
+  #sndVolV { width: 34px; text-align: right; font-weight: bold; }
+
+  /* ---- v2.5: редактор планування ---- */
+  .ed-cat { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; }
+  .ed-item { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 3px 2px; min-height: 42px; }
+  .ed-ic { font-size: 15px; line-height: 1.1; }
+  .ed-nm { font-size: 9px; line-height: 1.15; text-align: center; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .ed-sel { padding: 5px 7px; border: 2px solid var(--wood2); background: var(--parch2); min-height: 18px; margin-bottom: 5px; font-size: 11px; }
+  .ed-none { color: var(--muted); } .ed-var { color: var(--muted); font-size: 10px; }
+  #edDeskOwner { font-size: 10px; color: var(--muted); margin-top: 3px; }
+  body.editing #screen { outline: 3px dashed rgba(255, 216, 74, .55); outline-offset: -3px; }
+
+  /* ---- v2.6: рівень офісу, категорії каталогу, позначки «Рів. N» ---- */
+  .lvl { border: 2px solid var(--wood); background: var(--parch2); padding: 6px 8px 7px; margin: 0 0 4px;
+    box-shadow: inset 0 0 0 1px #fff8e6, 2px 2px 0 rgba(107,58,28,.18); }
+  .lvl-row { display: flex; align-items: center; gap: 6px; }
+  .lvl-row b { flex: 1; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lvl-badge { padding: 0 5px; border: 2px solid var(--wood); background: #f3d36b; font-weight: bold; white-space: nowrap; }
+  #lvlXp { font-size: 10px; color: var(--muted); white-space: nowrap; }
+  .lvl-bar { height: 10px; border: 2px solid var(--wood); background: #e8cf98; margin-top: 5px; box-shadow: inset 2px 2px 0 #c9a76a; }
+  .lvl-bar i { display: block; height: 100%; width: 0; background-color: #6fbf5a;
+    background-image: repeating-linear-gradient(90deg, rgba(255,255,255,.3) 0 2px, transparent 2px 8px);
+    box-shadow: inset 0 -2px 0 rgba(0,0,0,.2), inset 0 2px 0 rgba(255,255,255,.35); transition: width .5s steps(10); }
+  .lvl-next { font-size: 10px; color: var(--ink2); margin-top: 4px; line-height: 1.35; }
+  .ed-cats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; margin-bottom: 5px; }
+  .ed-cats .btn { font-size: 10px; padding: 3px 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ed-item { position: relative; }
+  .ed-item.locked { opacity: .55; background: #e0cfae; }
+  .ed-lvl { position: absolute; top: 1px; right: 1px; font-size: 8px; padding: 0 2px; background: #6b3a1c; color: #fff3cf; line-height: 1.3; }
+  .ed-item.locked .ed-lvl { background: #9a2a1a; }
+  .seg .btn .ed-lvl { position: static; margin-left: 3px; }
+  #edLoungeInfo { font-size: 11px; color: var(--ink2); margin-bottom: 4px; }
+  /* ---- v2.7: скасування вибору, пресети, список задач Kanban ---- */
+  #edCancel { background: #f2c2a8; color: #7a1e10; border-color: #8a2e1a; box-shadow: inset -2px -2px 0 #d08a6a, inset 2px 2px 0 #fbe0d0; }
+  #edCancel:disabled { background: #e8c584; color: var(--ink); border-color: var(--wood); box-shadow: inset -2px -2px 0 var(--wood2), inset 2px 2px 0 #fbe6b8; }
+  #edPresets { display: grid; grid-template-columns: 1fr; gap: 3px; }
+  #edPresets .btn { text-align: left; }
+  #todoModal { position: fixed; inset: 0; z-index: 11; display: flex; align-items: center; justify-content: center; background: rgba(18, 10, 24, .6); }
+  #todoModal.hidden { display: none; }
+  .td-box { width: min(420px, 92vw); max-height: 86vh; display: flex; flex-direction: column; background: var(--parch); color: var(--ink);
+    font-size: 12px; border: 6px solid #8a4e24; box-shadow: 0 0 0 3px #2a160a, inset 0 0 0 3px #b8743a, inset 0 0 0 6px #fff3cf, 8px 10px 0 rgba(0,0,0,.45); }
+  .td-body { padding: 10px 12px; overflow-y: auto; }
+  .td-item { display: flex; align-items: center; gap: 6px; padding: 5px 6px; margin-bottom: 4px; border: 2px solid #d8b47a; background: #fffaea; }
+  .td-item.done span { text-decoration: line-through; color: var(--muted); }
+  .td-item span { flex: 1; word-break: break-word; }
+  .td-item input { width: 16px; height: 16px; accent-color: #6fbf5a; cursor: pointer; }
+  #todoNote { font-size: 11px; color: var(--muted); margin-top: 6px; }
+
+  /* ---- v2.2: вікно статистики «Журнал офісу» (дерев'яна рамка + пергамент; v2.5 — контраст і ієрархія) ---- */
+  #statsModal { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
+    background: rgba(18, 10, 24, .66); }
+  #statsModal.hidden { display: none; }
+  .sm-box { width: min(780px, 94vw); max-height: 90vh; display: flex; flex-direction: column; position: relative;
+    background: var(--parch); color: var(--ink); font-size: 12px; line-height: 1.4; border: 6px solid #8a4e24;
+    box-shadow: 0 0 0 3px #2a160a, inset 0 0 0 3px #b8743a, inset 0 0 0 6px #fff3cf, 8px 10px 0 rgba(0,0,0,.45); }
+  .sm-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px; font-weight: bold; letter-spacing: 1px;
+    background: repeating-linear-gradient(90deg, #c98a48 0 22px, #bf7f3e 22px 24px); color: #fff6dc;
+    text-shadow: 2px 2px 0 #3a1f0e; border-bottom: 4px solid var(--wood); font-size: 15px; }
+  .sm-head span { flex: 1; }
+  .sm-body { padding: 12px 14px; overflow-y: auto; }
+  .sm-body::-webkit-scrollbar { width: 8px; } .sm-body::-webkit-scrollbar-thumb { background: var(--wood2); }
+  #statsPeriod { margin-bottom: 12px; }
+  .sm-office, .sm-card { border: 3px solid #b07a42; background: var(--parch2); padding: 10px 11px; margin-bottom: 12px;
+    box-shadow: inset 0 0 0 2px #fff8e4, 3px 3px 0 rgba(107,58,28,.28); }
+  .sm-office { background: #fbe9c2; border-color: #8a4e24; }
+  .sm-otitle { font-weight: bold; text-transform: uppercase; color: #6e3210; margin-bottom: 8px; font-size: 12px; letter-spacing: .5px; }
+  .sm-crow { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
+  .sm-crow b { font-size: 14px; }
+  .sm-time { margin-left: auto; font-weight: bold; font-size: 18px; letter-spacing: 1px; color: var(--ink); }
+  .sm-bar { height: 14px; border: 2px solid var(--wood); background: #e8cf98; margin-bottom: 8px;
+    box-shadow: inset 2px 2px 0 #c9a76a; }
+  .sm-bar i { display: block; height: 100%; background-color: var(--c);
+    background-image: repeating-linear-gradient(90deg, rgba(255,255,255,.28) 0 2px, transparent 2px 8px, rgba(0,0,0,.22) 8px 10px);
+    box-shadow: inset 0 -3px 0 rgba(0,0,0,.25), inset 0 2px 0 rgba(255,255,255,.35); transition: width .4s steps(8); }
+  .sm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(124px, 1fr)); gap: 6px; }
+  .sm-cell { border: 2px solid #d8b47a; background: #fffaea; padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; }
+  .sm-cell b { font-size: 16px; color: var(--ink); letter-spacing: .5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sm-cell span { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .3px; }
+  .sm-hours { display: flex; align-items: stretch; gap: 2px; height: 54px; margin-top: 10px; padding: 3px;
+    border: 2px solid #b07a42; background: #fffaea; }
+  .sm-hours .col { flex: 1; display: flex; align-items: flex-end; min-width: 3px; cursor: help; }
+  .sm-hours .col:hover { background: rgba(224,122,58,.14); }
+  .sm-hours i { display: block; width: 100%; background: #d9a55f; box-shadow: inset 0 2px 0 #f0c890; }
+  .sm-hours i.pk { background: #e07a3a; box-shadow: inset 0 2px 0 #f6a06a; }
+  .sm-hlabels { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); padding: 2px 3px 0; }
+  #statsTip { position: absolute; z-index: 12; pointer-events: none; padding: 4px 7px; font-size: 11px; font-weight: bold; white-space: nowrap;
+    background: #fff6dc; color: var(--ink); border: 2px solid var(--wood); box-shadow: 2px 2px 0 rgba(0,0,0,.3); }
+  .sm-foot { display: flex; align-items: center; gap: 4px; margin-top: 4px; }
+  #statsNote { flex: 1; font-size: 11px; color: var(--muted); }
+  #statsNote.err { color: #9a2a1a; font-weight: bold; }
 </style>
 </head>
 <body>
@@ -76,7 +192,7 @@
 <button id="mini" class="btn hidden" title="Відкрити панель (H)">🤖</button>
 <div id="panel">
   <div class="ph">
-    <span class="title">⚙ AI OFFICE <small>v2.1.1</small></span>
+    <span class="title">⚙ AI OFFICE <small>v2.7</small></span>
     <span id="conn" class="off" title="Стан локального трекера">● офлайн</span>
     <span id="winbtns">
       <button class="btn" id="wMin" title="Згорнути вікно">_</button>
@@ -84,7 +200,19 @@
     </span>
     <button class="btn" id="collapse" title="Сховати панель (H)">–</button>
   </div>
-  <div class="pb">
+  <div class="tabs" id="tabs" role="tablist">
+    <button class="tab on" data-tab="office" role="tab" title="Агенти, статистика, події">👥 Офіс</button>
+    <button class="tab" data-tab="design" role="tab" title="Редактор планування: меблі, підлога, стіни">🏗️ Дизайн</button>
+    <button class="tab" data-tab="world" role="tab" title="Сезон, погода, час доби, звук, інтеграції">⚙️ Світ і Звук</button>
+  </div>
+
+  <!-- ===== 👥 Офіс ===== -->
+  <div class="tab-pane pb active" data-pane="office">
+    <div class="lvl" id="lvlBox" title="Досвід офісу: 2 XP за хвилину реальної роботи ШІ + 15 XP за завершене завдання (історія — stats.db)">
+      <div class="lvl-row"><span class="lvl-badge" id="lvlNum">⭐ 1</span><b id="lvlName">Стартап у гаражі</b><span id="lvlXp">0 XP</span></div>
+      <div class="lvl-bar"><i id="lvlBar"></i></div>
+      <div class="lvl-next" id="lvlNext"></div>
+    </div>
     <div class="sec">Агенти</div>
     <div id="agents"></div>
     <div class="addrow">
@@ -92,10 +220,88 @@
       <input type="color" id="newColor" value="#e05a8a" title="Колір">
       <button class="btn" id="addAgent">+ Агент</button>
     </div>
+    <div class="sec">Офіс</div>
+    <div class="seg">
+      <button class="btn" id="statsBtn" title="Час роботи, завдання й інструменти агентів: сьогодні / тиждень / весь час">📊 Статистика</button>
+    </div>
+    <div class="seg row2">
+      <button class="btn" id="eventBtn" title="Запустити випадкову подію: піца, вимкнення світла, злива з грозою, кава-брейк або натхнення">🎲 Подія</button>
+      <button class="btn" id="dlgBtn" title="Перечитати dialogues.json (власні репліки) без перезапуску">↻ Репліки</button>
+    </div>
+    <div class="seg row2">
+      <button class="btn" id="snapBtn" title="Зберегти чистий PNG-знімок сцени офісу (без бічної панелі й сітки редактора)">📷 Знімок офісу</button>
+      <button class="btn" id="todoBtn" title="Список твоїх задач на день (те саме — клік по дошці завдань Kanban в офісі)">🗂️ Задачі дня</button>
+    </div>
+    <div class="onote" id="officeNote"></div>
+  </div>
 
-    <div class="sec">Інтеграції</div>
-    <div id="integ"></div>
+  <!-- ===== 🏗️ Дизайн ===== -->
+  <div class="tab-pane pb" data-pane="design">
+    <div class="sec">Редактор планування</div>
+    <div class="seg"><button class="btn" id="edToggle" title="Показати тайлову сітку й перетягувати меблі мишею">🏗️ Увімкнути редактор</button></div>
+    <div class="onote" id="edNote"></div>
+    <div class="sec">Вибраний об'єкт</div>
+    <div class="ed-sel" id="edSel"></div>
+    <div class="seg">
+      <button class="btn" id="edRotate" title="Повернути / віддзеркалити (R)">⟳ Повернути</button>
+      <button class="btn" id="edVariant" title="Інший варіант (рослина, вікно, картина, постер)">✦ Варіант</button>
+      <button class="btn" id="edDelete" title="Видалити (Delete)">🗑 Видалити</button>
+    </div>
+    <div class="seg row2"><button class="btn" id="edCancel" title="Прибрати предмет із курсора / зняти виділення, не вимикаючи редактор (Esc)">🚫 Скасувати вибір</button></div>
+    <div class="seg row2"><button class="btn" id="edMove" title="Перемістити / підняти: клік по предмету — узяти в руку, ще клік — поставити (M)">✋ Перемістити / Підняти</button></div>
+    <div id="edAgentRow" class="hidden">
+      <div class="addrow row2"><span>Стіл агента:</span><select id="edAgent" title="Закріпити стіл за агентом"></select></div>
+      <div id="edDeskOwner"></div>
+    </div>
+    <div class="sec">Каталог</div>
+    <div class="ed-cats" id="edCats"></div>
+    <div class="ed-cat" id="edCatalog"></div>
+    <div id="edSurface" class="hidden">
+    <div class="sec">Кімната</div>
+    <div class="seg" id="edRoom">
+      <button class="btn" data-room="office">Основний зал</button>
+      <button class="btn" data-room="wing">Ліва кімната</button>
+      <button class="btn" data-room="lounge">Лаунж-зона</button>
+    </div>
+    <div class="sec">Підлога</div>
+    <div class="seg" id="edFloor">
+      <button class="btn" data-v="parquet">Паркет</button>
+      <button class="btn" data-v="laminate">Ламінат</button>
+      <button class="btn" data-v="carpet">Килим</button>
+      <button class="btn" data-v="stone">Плитка</button>
+      <button class="btn" data-v="checker">Шахова</button>
+      <button class="btn" data-v="loft">Лофт</button>
+      <button class="btn" data-v="walnut">Горіх</button>
+    </div>
+    <div class="sec">Стіни</div>
+    <div class="seg" id="edWall">
+      <button class="btn" data-v="paper">Шпалери</button>
+      <button class="btn" data-v="wood">Дерево</button>
+      <button class="btn" data-v="brick">Цегла</button>
+      <button class="btn" data-v="indigo">Індиго</button>
+      <button class="btn" data-v="library">Бібліотека</button>
+    </div>
+    </div>
+    <div class="sec">Готові стилі</div>
+    <div id="edPresets" title="Підлога, стіни й тематичний декір усіх кімнат в 1 клік (з підтвердженням); столи, кухня й шафи лишаються">
+      <button class="btn" data-preset="stardew">🌾 Затишна ферма Stardew</button>
+      <button class="btn" data-preset="loft">🌃 Нічний лофт розробника</button>
+      <button class="btn" data-preset="classic">🏢 Класичний IT-офіс</button>
+    </div>
+    <div class="sec">Лаунж-зона</div>
+    <div id="edLoungeInfo"></div>
+    <div class="seg"><button class="btn" id="edLounge" title="Для тестування: відкрити лаунж-зону без рівня 2">🔓 Відкрити лаунж (тест)</button></div>
+    <div class="sec">Планування</div>
+    <div class="seg"><button class="btn" id="edReset" title="Повернути стандартне розташування меблів, підлогу й стіни">↺ Скинути до стандартного</button></div>
+    <div class="seg row2">
+      <button class="btn" id="edExport" title="Зберегти планування у JSON-файл">⬇ Експорт</button>
+      <button class="btn" id="edImport" title="Завантажити планування з JSON-файлу">⬆ Імпорт</button>
+    </div>
+    <input type="file" id="edFile" accept=".json,application/json" hidden>
+  </div>
 
+  <!-- ===== ⚙️ Світ і Звук ===== -->
+  <div class="tab-pane pb" data-pane="world">
     <div class="sec">Сезон</div>
     <div class="seg" id="season">
       <button class="btn" data-v="summer">☀ Літо</button>
@@ -112,17 +318,85 @@
 
     <div class="sec">Час доби</div>
     <div class="seg" id="tod">
-      <button class="btn" data-v="auto">Авто</button>
+      <button class="btn" data-v="auto" title="За годинником ПК">Авто</button>
+      <button class="btn" data-v="morning" title="Світанок">Ранок</button>
       <button class="btn" data-v="day">День</button>
-      <button class="btn" data-v="evening">Вечір</button>
+      <button class="btn" data-v="evening" title="Захід сонця">Вечір</button>
       <button class="btn" data-v="night">Ніч</button>
     </div>
 
-    <div class="hint">«Авто» — стан визначає трекер: точно — через hooks Claude Code / Gemini CLI та розширення браузера; приблизно (резерв) — за файлами ~/.claude і Enter/кліком у вікнах. Рядок «ШІ:» — фактичний стан і таймер завдання.
-      «Час доби: Авто» — за годинником ПК. Клавіша <b>H</b> ховає панель.</div>
+    <div class="sec">Сусіди</div>
+    <div class="seg"><button class="btn" id="vkToggle" title="Будівля «Воєнкомат» поруч з офісом і фінал сценки «Звільнити» в ній">🏛 Будівля Воєнкомат: Увімк</button></div>
+    <div class="seg row2">
+      <button class="btn" id="camVK" title="Плавно показати сусідню будівлю">👀 Показати Воєнкомат</button>
+      <button class="btn" id="camHome" title="Камера — назад до офісу (Home)">⌂ До офісу</button>
+    </div>
+
+    <div class="sec">Звук</div>
+    <div class="seg">
+      <button class="btn" id="sndToggle" title="Увімкнути / вимкнути всі звуки">🔊 Увімк</button>
+      <button class="btn" id="sndAmb" title="Фоновий ембієнт: тихе клацання клавіш і шум дощу">🌧 Ембієнт: так</button>
+    </div>
+    <div class="volrow" title="Гучність"><span>🔈</span><input type="range" id="sndVol" min="0" max="100" step="5" value="60"><span id="sndVolV">60%</span></div>
+
+    <div class="sec">Інтеграції</div>
+    <div id="integ"></div>
+
+    <div class="seg row2"><button class="btn" id="helpBtn" title="Як працює трекінг і керування">? Підказка</button></div>
+    <div class="hint hidden" id="helpBox">
+      <p><b>Авто</b> — стан визначає трекер: точно — через hooks Claude Code / Gemini CLI та розширення браузера;
+        приблизно (резерв) — за файлами ~/.claude і Enter/кліком у вікнах.</p>
+      <p>Бейдж на картці — фактичний стан ШІ, ⏱ — таймер поточного завдання, тег — джерело даних.
+        Наведіть на інтеграцію, щоб побачити підказку з підключення (setup_integrations.bat).</p>
+      <p>«Час доби: Авто» — за годинником ПК. Клавіша <b>H</b> ховає панель.
+        У редакторі: <b>R</b> / правий клік — повернути, <b>M</b> — перемістити, <b>Del</b> — видалити, <b>Esc</b> / «🚫 Скасувати вибір» — прибрати предмет із курсора.</p>
+      <p><b>Камера:</b> коліщатко миші, перетягування сцени або <b>← →</b> — огляд лаунжу й сусідньої будівлі; <b>Home</b> — назад до офісу.
+        У редакторі — права / середня кнопка, <b>Пробіл + ЛКМ</b> або <b>A / D</b>. Подвійний клік по персонажу — камера стежить за ним.
+        Рівень офісу росте від реальної роботи ШІ: 2 XP/хв і 15 XP за завершене завдання.</p>
+    </div>
   </div>
 </div>
 
+<div id="statsModal" class="hidden" role="dialog" aria-modal="true" aria-labelledby="statsTitle">
+  <div class="sm-box">
+    <div class="sm-head"><span id="statsTitle">📜 Журнал офісу — статистика</span>
+      <button class="btn" id="statsClose" title="Закрити (Esc)">✕</button></div>
+    <div class="sm-body">
+      <div class="seg" id="statsPeriod">
+        <button class="btn" data-p="today">Сьогодні</button>
+        <button class="btn" data-p="week">Тиждень</button>
+        <button class="btn" data-p="all_time">Весь час</button>
+      </div>
+      <div id="statsOffice"></div>
+      <div id="statsAgents"></div>
+      <div class="sm-foot">
+        <span id="statsNote"></span>
+        <button class="btn" id="statsJson" title="Завантажити статистику (усі періоди) у JSON">⬇ JSON</button>
+        <button class="btn" id="statsCsv" title="Завантажити статистику (усі періоди) у CSV">⬇ CSV</button>
+      </div>
+    </div>
+    <div id="statsTip" class="hidden"></div>
+  </div>
+</div>
+
+<div id="todoModal" class="hidden" role="dialog" aria-modal="true" aria-labelledby="todoTitle">
+  <div class="td-box">
+    <div class="sm-head"><span id="todoTitle">🗂️ Дошка завдань — мої задачі на сьогодні</span>
+      <button class="btn" id="todoClose" title="Закрити (Esc)">✕</button></div>
+    <div class="td-body">
+      <div class="addrow">
+        <input type="text" id="todoText" maxlength="80" placeholder="Нова задача на сьогодні…" style="text-transform:none">
+        <button class="btn" id="todoAdd">+ Додати</button>
+      </div>
+      <div id="todoList" style="margin-top:8px"></div>
+      <div id="todoNote"></div>
+    </div>
+  </div>
+</div>
+
+<script src="sound.js"></script>
+<script src="editor.js"></script>
+<script src="progression.js"></script>
 <script src="game.js"></script>
 </body>
 </html>

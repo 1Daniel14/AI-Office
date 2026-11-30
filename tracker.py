@@ -12,17 +12,21 @@ AI OFFICE — локальний трекер активності ШІ-аген
     сесії перевіряється за PID процесу-власника / heartbeat / давністю подій.
   * ПРИБЛИЗНІ джерела (estimated, резерв) — вмикаються лише коли точних немає:
       - CLAUDE: найсвіжіший mtime файлів у ~/.claude/ (10 с);
-      - GEMINI / GPT: Enter/клік у вікні Gemini / ChatGPT (20 с);
+      - GEMINI / GPT / CLAUDE: Enter/клік у вікні/PWA Gemini, AI Studio, ChatGPT, Claude (20 с);
+        вимикається лише поки браузерна вкладка агента ПРЯМО ЗАРАЗ генерує (v2.3);
       - POST/GET /api/activity (старий API).
   * HTTP (лише 127.0.0.1):
       GET  /api/status            — стан усіх агентів (JSON, поле working збережено)
       GET  /api/health            — перевірка живучості
+      GET  /api/stats             — статистика агентів: сьогодні / 7 днів / весь час (v2.2, stats.py)
       POST /api/event             — подія сесії (потрібен токен, див. api_token)
       POST /api/activity          — {"agent": "GEMINI", "hold": 20, "detail": "..."}
       GET  /api/activity?agent=X  — те саме для простих клієнтів
       POST /api/pair              — видає токен розширенню браузера
       POST /api/heartbeat, /api/bye — життєвий цикл вікна симулятора
-      GET  /                      — сам симулятор (index.html, game.js)
+      POST /api/reset             — v2.7: «Скинути завислу сесію» агента (лише сам симулятор / локальні програми)
+      GET  /                      — сам симулятор (index.html, game.js, sound.js, editor.js, progression.js)
+      GET  /dialogues.json        — v2.4: репліки персонажів (спершу файл поруч із .exe / tracker.py)
   * Захист: перевірка Host (DNS rebinding), запити з чужих сайтів (Origin /
     Sec-Fetch-Site) не можуть змінювати стан; /api/event — лише з токеном.
   * Відкриває симулятор у чистому вікні Edge/Chrome (--app) і завершується,
@@ -54,7 +58,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-__version__ = "2.1.1"
+__version__ = "2.7"
 IS_WIN = sys.platform == "win32"
 
 try:
@@ -71,6 +75,7 @@ except Exception:
     kb = ms = None
 
 import activity as act
+import stats as st
 
 FROZEN = getattr(sys, "frozen", False)
 # Ресурси (index.html, game.js): усередині .exe — у тимчасовій папці PyInstaller (sys._MEIPASS)
@@ -79,6 +84,29 @@ ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 APP_DIR = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent
 # Постійні дані (профіль вікна Edge/Chrome, налаштування симулятора в localStorage)
 DATA_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share") / "AI-Office"
+DIALOGUES = "dialogues.json"
+MAX_DIALOGUES = 512 * 1024   # байт: більший файл не віддаємо (симулятор візьме вбудовані репліки)
+
+
+def dialogues_path() -> Path | None:
+    """v2.4: файл реплік, який користувач може редагувати: поруч із .exe / tracker.py, інакше — вбудований."""
+    for base in (APP_DIR, ROOT):
+        f = base / DIALOGUES
+        if f.is_file():
+            return f
+    return None
+
+
+def ensure_user_dialogues() -> None:
+    """У .exe вбудований dialogues.json лежить у тимчасовій папці — копіюємо зразок поруч із .exe (один раз)."""
+    if not FROZEN:
+        return
+    dst, src = APP_DIR / DIALOGUES, ROOT / DIALOGUES
+    try:
+        if not dst.exists() and src.is_file():
+            dst.write_bytes(src.read_bytes())
+    except OSError:
+        pass    # папка лише для читання — користуємося вбудованим файлом
 
 
 def setup_log() -> Path | None:
@@ -133,10 +161,16 @@ OWNER_RULES = {
 NODE_NAMES = {"node", "node.exe", "bun", "bun.exe"}
 
 # Правила розпізнавання вікон: (агент, regex заголовка, імена процесів)
+# v2.3: десктопні клієнти й PWA (Edge/Chrome «Встановити як застосунок»), заголовки — без регістру.
+# «Claude Code» у заголовку термінала — це CLI (його відстежують hooks/файли), не десктопний Claude.
 WINDOW_RULES = [
-    ("GPT", re.compile(r"chatgpt", re.I), {"chatgpt.exe"}),
-    ("GEMINI", re.compile(r"\bgemini\b", re.I), {"gemini.exe"}),
+    ("GPT", re.compile(r"chat\s?gpt", re.I), {"chatgpt.exe"}),
+    ("GEMINI", re.compile(r"\bgemini\b|\bai\s+studio\b", re.I), {"gemini.exe", "googleaistudio.exe"}),
+    ("CLAUDE", re.compile(r"\bclaude\b(?!\s*code)", re.I), {"claude.exe"}),
 ]
+# Процеси, у яких «claude.exe» — це Claude Code CLI в консолі, а не десктопний застосунок
+CONSOLE_PROCS = {"windowsterminal.exe", "conhost.exe", "openconsole.exe", "cmd.exe", "powershell.exe",
+                 "pwsh.exe", "wezterm-gui.exe", "alacritty.exe", "mintty.exe"}
 SELF_TITLE = re.compile(r"AI OFFICE", re.I)
 # Редактори, де «gemini.py» у заголовку — це не робота агента
 EDITOR_PROCS = {"code.exe", "cursor.exe", "windsurf.exe", "devenv.exe", "notepad++.exe", "sublime_text.exe",
@@ -247,6 +281,8 @@ def classify(info: dict | None) -> str | None:
     if proc in EDITOR_PROCS:
         return None
     for name, rx, _procs in WINDOW_RULES:
+        if name == "CLAUDE" and proc in CONSOLE_PROCS:
+            continue        # Claude Code CLI у терміналі — для нього є hooks і ~/.claude
         if rx.search(title):
             return name
     return None
@@ -496,15 +532,35 @@ class Tracker:
         self.lock = threading.Lock()  # захищає active; моделлю керує її власний lock
         self.model = act.ActivityModel(pid_alive=pid_alive, file_mtime=file_mtime, transcript_probe=transcript_probe)
         self.sessions_path = self.data_dir / "sessions.json"
+        # v2.2: історія активності (SQLite). Без неї трекер працює як раніше.
+        self.stats: st.StatsStore | None = None
+        self.stats_error = ""
+        try:
+            self.stats = st.StatsStore(self.data_dir / "stats.db")
+            self.model.observer = self.stats
+        except Exception as exc:
+            self.stats_error = str(exc)[:200]
+            print(f"[{now_str()}] Статистика недоступна ({exc}) — трекінг працює без історії.")
         restored = self.model.restore(read_json(self.sessions_path, []))
         if restored and verbose:
             print(f"[{now_str()}] Відновлено живих сесій після перезапуску: {restored}")
+        if self.stats is not None:
+            # v2.4: незакриті завдання точних джерел, чия сесія ще може продовжитись (процес живий, просто
+            # трекер перезапустився) — чекаємо першої події завдання (tool_start …) і продовжуємо той самий рядок
+            keep = [o["key"] for o in self.stats.orphan_info()
+                    if o["source"] in act.SESSION_SOURCES and o["source"] != "browser"
+                    and self.model.mark_resumable(o["key"], o["agent"], o["start"], o["last"])]
+            keep += [k for k in self.model.resumable if k not in keep]
+            # решта незакритих завдань попереднього запуску — закриваються за часом останньої події
+            closed = self.stats.close_orphans(keep)
+            if closed and verbose:
+                print(f"[{now_str()}] Статистика: закрито незавершених записів попереднього запуску: {closed}")
         if settings_files is None:
             settings_files = {"claude": claude_dir / "settings.json",
                               "gemini": Path.home() / ".gemini" / "settings.json"}
         self.integrations = IntegrationMonitor(self.data_dir, settings_files)
         self.model.set_available("CLAUDE", "files", CLAUDE_HOLD, fallback and claude_dir.is_dir())
-        for n in ("GEMINI", "GPT"):
+        for n in ("GEMINI", "GPT", "CLAUDE"):
             self.model.set_available(n, "window", APP_HOLD, fallback and IS_WIN and kb is not None)
         self.token = TokenStore(token_dir or self.data_dir)
         self.active: dict = {"title": "", "process": "", "agent": None}
@@ -549,11 +605,37 @@ class Tracker:
             self.model.note_source_error(source, f"некоректна подія: {exc}")
             raise
 
-    def save_state(self) -> None:
-        """Зберігає живі hook-сесії (для відновлення після падіння трекера) і стан інтеграцій."""
+    def reset_agent(self, name) -> dict:
+        """v2.7: «Скинути завислу сесію»: закрити зайняті сесії агента за останньою реальною подією."""
+        res = self.model.reset_agent(name)
+        if self.verbose:
+            print(f"[{now_str()}] {res['agent']}: ручне скидання сесії (закрито: {res['closed']})")
+        self.save_state(force=True)
+        return res
+
+    def save_state(self, force: bool = False) -> None:
+        """Зберігає живі hook-сесії (для відновлення після падіння трекера), стан інтеграцій
+        і контрольну точку живих завдань статистики."""
         if self.model.dirty:
             write_json_atomic(self.sessions_path, self.model.dump())
         self.integrations.save()
+        if self.stats is not None:
+            try:
+                self.stats.flush(force)
+            except Exception as exc:
+                if self.verbose:
+                    print(f"[{now_str()}] помилка збереження статистики: {exc}")
+
+    def stats_report(self) -> dict:
+        """GET /api/stats: агрегати за сьогодні / 7 днів / весь час (живі завдання — до поточної секунди)."""
+        if self.stats is None:
+            return {"ok": False, "error": "статистика недоступна: " + (self.stats_error or "немає бази")}
+        self.model.snapshot()          # перевірка живучості + серії приблизних джерел
+        with self.model.lock:
+            names = list(self.model.agents)
+        out = self.stats.summary(extra_agents=names)
+        out.update({"version": __version__, "app": APP_ID})
+        return out
 
     def status(self, private: bool = True) -> dict:
         now = time.time()
@@ -740,6 +822,22 @@ def make_handler(tracker: Tracker, port: int = DEFAULT_PORT):
             self.end_headers()
             self.wfile.write(body)
 
+        def _dialogues(self) -> None:
+            """v2.4: репліки віддаються як є (перевіряє й нормалізує симулятор; є вбудований фолбек)."""
+            f = dialogues_path()
+            try:
+                body = f.read_bytes() if f is not None and f.stat().st_size <= MAX_DIALOGUES else None
+            except OSError:
+                body = None
+            if body is None:
+                return self._json(404, {"ok": False, "error": "dialogues.json не знайдено"})
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(body)
+
         def _deny(self, code: int = 403, msg: str = "заборонено") -> None:
             return self._json(code, {"ok": False, "error": msg})
 
@@ -772,11 +870,19 @@ def make_handler(tracker: Tracker, port: int = DEFAULT_PORT):
                     return self._deny()
                 if url.path == "/api/status":
                     return self._json(200, tracker.status(private=kind in ("self", "local")))
+                if url.path == "/api/stats":
+                    try:
+                        res = tracker.stats_report()
+                    except Exception as exc:
+                        return self._json(500, {"ok": False, "error": f"помилка статистики: {exc}"})
+                    return self._json(200 if res.get("ok") else 503, res)
                 if url.path == "/api/activity":
                     q = parse_qs(url.query)
                     return self._activity({k: v[0] for k, v in q.items()})
                 return self._json(404, {"ok": False, "error": "not found"})
             p = url.path
+            if p == "/" + DIALOGUES:
+                return self._dialogues()
             if p != "/" and (Path(p).suffix.lower() not in STATIC_EXT or "/." in p):
                 self.send_error(404)
                 return
@@ -817,6 +923,21 @@ def make_handler(tracker: Tracker, port: int = DEFAULT_PORT):
                 else:
                     tracker.bye_at = time.time()
                 return self._json(200, {"ok": True})
+            if url.path == "/api/reset":
+                # v2.7: ручне скидання завислої сесії — лише вікно симулятора (Origin = сам сервер) або локальні
+                # програми без Origin; чужі сайти, розширення й null-origin (sandbox/file://) — ні
+                if kind not in ("self", "local"):
+                    self._drain()
+                    return self._deny(403, "скидання доступне лише з вікна симулятора")
+                data = self._read_json()
+                if data is None:
+                    self.close_connection = True
+                    return self._json(400, {"ok": False, "error": f"очікується JSON-об'єкт до {MAX_BODY} байт"})
+                try:
+                    res = tracker.reset_agent(data.get("agent"))
+                except act.EventError as exc:
+                    return self._json(400, {"ok": False, "error": str(exc)})
+                return self._json(200, res)
             if url.path == "/api/pair":
                 self._drain()
                 if kind not in ("extension", "local"):
@@ -939,7 +1060,7 @@ def main() -> int:
     ap.add_argument("--no-fallback", action="store_true",
                     help="вимкнути приблизні джерела (файли ~/.claude, Enter/клік у вікнах)")
     ap.add_argument("--data-dir", default=None,
-                    help="папка для api_token, server.json, sessions.json (типово %%LOCALAPPDATA%%/AI-Office)")
+                    help="папка для api_token, server.json, sessions.json, stats.db (типово %%LOCALAPPDATA%%/AI-Office)")
     ap.add_argument("--strict-port", action="store_true", help="не шукати вільний порт, якщо --port зайнятий")
     args = ap.parse_args()
     if args.headless:
@@ -953,6 +1074,7 @@ def main() -> int:
     print(f"[{now_str()}] AI OFFICE v{__version__} старт (frozen={FROZEN}, ресурси={ROOT})")
 
     data_dir = Path(args.data_dir) if args.data_dir else DATA_DIR
+    ensure_user_dialogues()
     # Порт: спершу запитаний; якщо він зайнятий іншим AI Office — під'єднуємося до нього;
     # якщо чужою програмою — пробуємо наступні (крім --strict-port), а hooks і
     # розширення знайдуть фактичний порт через server.json / пошук.
@@ -1035,7 +1157,7 @@ def main() -> int:
         print(f"[{now_str()}] Завершення: {reason}")
         tracker.stop.set()
         try:
-            tracker.save_state()
+            tracker.save_state(force=True)
             if read_json(server_file, {}).get("pid") == os.getpid():
                 server_file.unlink()
         except Exception:

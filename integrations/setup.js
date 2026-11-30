@@ -60,6 +60,7 @@ function browsers() {
     const b = process.env[env]; if (!b) continue;
     c.push(['Edge', path.join(b, 'Microsoft/Edge/Application/msedge.exe')]);
     c.push(['Chrome', path.join(b, 'Google/Chrome/Application/chrome.exe')]);
+    c.push(['Firefox', path.join(b, 'Mozilla Firefox/firefox.exe')]);
   }
   const found = {};
   for (const [n, p] of c) if (!found[n] && fs.existsSync(p)) found[n] = p;
@@ -108,7 +109,7 @@ async function status() {
     console.log(`${p ? OK : NO} ${t.title}: ${p ? (version(t.cli) || p) : 'не знайдено в PATH'}`);
   }
   const br = browsers();
-  console.log(`${Object.keys(br).length ? OK : NO} Браузер для розширення: ${Object.keys(br).join(', ') || 'Edge/Chrome не знайдено'}`);
+  console.log(`${Object.keys(br).length ? OK : NO} Браузер для розширення: ${Object.keys(br).join(', ') || 'Edge/Chrome/Firefox не знайдено'}`);
   const tokenOk = fs.existsSync(path.join(DATA_DIR, 'api_token'));
   console.log(`${tokenOk ? OK : WARN} Токен API: ${tokenOk ? 'є' : 'ще немає — запустіть AI Office хоча б раз (start.bat)'}`);
   const url = trackerUrl();
@@ -191,6 +192,12 @@ async function browser() {
      ${dir}
 5. Клацніть іконку розширення «AI Office» → «Підключитися автоматично».
 6. Перезавантажте вкладки ChatGPT / Gemini / Claude.
+
+   Firefox (121+): відкрийте about:debugging#/runtime/this-firefox →
+   «Завантажити тимчасовий додаток» → оберіть файл
+     ${path.join(dir, 'manifest.json')}
+   Далі кроки 5–6. Тимчасовий додаток зникає після перезапуску Firefox.
+
 7. Перевірка: увімкніть «діагностику» в налаштуваннях розширення — там видно
    виявлений стан генерації і результат надсилання (без тексту розмов).
 

@@ -10,7 +10,8 @@
 
 Розширення **не читає і не передає** текст розмов, промпти, відповіді, cookies чи токени сайтів.
 Content script лише перевіряє наявність елементів (кнопка «Зупинити», атрибут стрімінгу) через
-`querySelector` і мітки `aria-label` кнопок. Назовні йдуть тільки: тип події, агент, випадковий id
+`querySelector` і мітки `aria-label` кнопок. З v2.3 `MutationObserver` стежить за контейнером
+останньої відповіді, але рахує лише **факт** змін DOM (текст вузлів не читається). Назовні йдуть тільки: тип події, агент, випадковий id
 сесії вкладки, назва сайту. Дозволи: `storage`, `alarms` і доступ лише до `127.0.0.1`/`localhost`.
 Авторизацію сайтів розширення не обходить і не використовує.
 
@@ -23,11 +24,36 @@ Content script лише перевіряє наявність елементів
    Якщо не вийшло — вставте вміст `%LOCALAPPDATA%\AI-Office\api_token` у поле «Токен» → «Зберегти».
 5. Перезавантажте вкладки ChatGPT / Gemini / Claude.
 
+## Встановлення (Firefox 121+)
+
+1. Запустіть AI Office.
+2. Відкрийте `about:debugging#/runtime/this-firefox`.
+3. **Завантажити тимчасовий додаток…** → оберіть файл `integrations\browser-extension\manifest.json`.
+4. Відкрийте налаштування розширення (іконка на панелі або «Параметри» в `about:addons`) →
+   **Підключитися автоматично** і дозвольте доступ до `127.0.0.1`/`localhost`, якщо Firefox запитає.
+5. Firefox 121–126: в `about:addons` → AI Office → **Дозволи** увімкніть доступ до chatgpt.com,
+   gemini.google.com і claude.ai (з Firefox 127 вони надаються під час встановлення).
+6. Перезавантажте вкладки ChatGPT / Gemini / Claude.
+
+> Тимчасовий додаток Firefox вивантажується після перезапуску браузера — його треба завантажити знову.
+> Ідентифікатор `ai-office-tracker@local` (`browser_specific_settings.gecko`) потрібен, щоб
+> `storage.local` (токен і адреса трекера) зберігався між завантаженнями.
+
+**Сумісність:** один і той самий `manifest.json` працює в Chrome/Edge 121+ (`background.service_worker`)
+і Firefox 121+ (`background.scripts` — Firefox не підтримує service worker у розширеннях). Скрипти
+використовують `browser.*` у Firefox і `chrome.*` у Chromium. Автоматичні e2e-тести — лише в Edge/Chrome;
+у Firefox розширення поки **не перевірене** автоматично.
+
 ## Як працює
 
 - `adapters.js` — адаптер для кожного сайту: селектори + запасна евристика «кнопка Stop/Зупинити у полі вводу».
 - `content.js` — `MutationObserver` + опитування; дебаунс (старт 0.3 с, кінець 1.8 с): кнопка,
   що блимає між кроками, не дає хибних подій.
+- **v2.3 — «дописування» відповіді**: окремий `MutationObserver` (childList + characterData) на контейнері
+  останньої відповіді (`responses` в адаптері). Генерація триває, доки контейнер змінюється (серія ≥ 0.8 с
+  і ≥ 3 пачки змін — перемальовування історії не рахується), і завершується ~2.5 с після зупинки змін
+  (0.7 с тиші + 1.8 с дебаунсу). Працює і тоді, коли сайт перейменував кнопку «Стоп». У діагностиці
+  ознака показується як `stream:<селектор>`.
 - Кожне завантаження сторінки — окрема сесія. Кілька вкладок можуть генерувати одночасно.
 - Оновлення вкладки закриває попередню сесію; закриття вкладки → `session_end`.
 - **Фонові вкладки**: Chrome троттлить їхні таймери до 1 разу на хвилину, тому service worker кожні 30 с
@@ -68,3 +94,8 @@ HTTPS-заглушці, що імітує chatgpt.com та claude.ai: заван
 - ChatGPT: `button[data-testid="stop-button"]`, `aria-label="Stop streaming"`.
 - Claude: `[data-is-streaming="true"]`, `aria-label="Stop response"`.
 - Gemini: `button.send-button.stop`, `aria-label="Stop response"`, `mat-icon[fonticon="stop"]`.
+
+Контейнери останньої відповіді (v2.3, теж не перевірені на живих сайтах):
+- ChatGPT: `[data-message-author-role="assistant"]`, `article[data-testid^="conversation-turn"]`.
+- Claude: `[data-is-streaming]`, `.font-claude-response`, `.font-claude-message`.
+- Gemini: `model-response`, `message-content`, `.model-response-text`.
