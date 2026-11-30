@@ -1,26 +1,32 @@
 # -*- coding: utf-8 -*-
 """
-AI OFFICE v2.1 — модель активності ШІ-агентів (без HTTP, без рендерингу).
+AI OFFICE v2.1.1 — модель активності ШІ-агентів (без HTTP, без рендерингу).
 
 Два класи джерел:
-  * точні (exact)    — явні події життєвого циклу: hooks Claude Code / Gemini CLI,
-                       браузерне розширення. Мають сесії з ідентифікаторами.
-  * приблизні (estimated) — резервні евристики: зміна файлів у ~/.claude,
-                       Enter/клік у вікні ChatGPT/Gemini, старий POST /api/activity.
+  * сесійні — явні події життєвого циклу з ідентифікатором сесії:
+      - hooks Claude Code / Gemini CLI                 -> рівень довіри exact («Точний»)
+      - API подій (event-api)                          -> exact
+      - браузерне розширення (DOM-ознаки сайтів)       -> estimated («Приблизний»): ознаки
+        інтерфейсу сайтів не перевірені гарантовано, тож не видаємо їх за точні.
+  * імпульсні (резерв) — «активність була о ts, тримати hold секунд»:
+      файли ~/.claude, Enter/клік у вікнах, старий POST /api/activity  -> estimated.
 
 Правила:
-  * Агент WORKING, доки хоча б одна його точна сесія має активне завдання.
-    Завершення однієї сесії не скидає агента в IDLE, якщо інша ще працює.
-  * Приблизні джерела ігноруються, поки в агента є жива точна сесія
-    (і ще EXACT_SUPPRESS секунд після останньої точної події).
-  * Життєздатність сесії: PID процесу-власника (якщо відомий), heartbeat
-    (браузер), або давність подій/транскрипту (запасний варіант).
+  * Агент зайнятий, доки хоча б одна його сесія має активне завдання або запущених
+    субагентів. Завершення однієї сесії не скидає агента в IDLE, якщо інша ще працює.
+  * Імпульсні джерела ігноруються, поки в агента є жива сесія
+    (і ще EXACT_SUPPRESS секунд після останньої сесійної події).
+  * Живучість сесії: PID процесу-власника, heartbeat (браузер), давність подій/транскрипту.
+  * Переривання (Esc) у Claude Code не має hook-події: його виявляє зонд транскрипту
+    (transcript_probe) за СТРУКТУРНОЮ ознакою — останній запис розмови є службовим
+    маркером переривання. Текст розмови не зберігається й нікуди не передається.
 
 Модуль потокобезпечний: усі публічні методи ActivityModel беруть self.lock.
 Час інжектується (clock), тож логіку можна тестувати без реального очікування.
 """
 from __future__ import annotations
 
+import json
 import re
 import threading
 import time
@@ -37,35 +43,44 @@ EXACT, ESTIMATED = "exact", "estimated"
 
 # --- події ---
 EVENT_TYPES = {"session_start", "task_start", "task_end", "task_cancel", "tool_start", "tool_end",
-               "waiting", "thinking", "heartbeat", "session_end", "error"}
+               "waiting", "thinking", "heartbeat", "session_end", "error",
+               "subagent_start", "subagent_end", "idle"}
 
 # --- джерела ---
 SOURCES = {
     # назва: (рівень довіри, пріоритет, людська назва)
     "claude-hooks": (EXACT, 3, "Claude Code hooks"),
     "gemini-hooks": (EXACT, 3, "Gemini CLI hooks"),
-    "browser": (EXACT, 2, "браузерне розширення"),
     "event-api": (EXACT, 2, "API подій"),
+    "browser": (ESTIMATED, 2, "браузерне розширення"),
     "files": (ESTIMATED, 1, "~/.claude (файли)"),
     "window": (ESTIMATED, 1, "вікно (Enter/клік)"),
     "api": (ESTIMATED, 1, "API активності"),
 }
+SESSION_SOURCES = {"claude-hooks", "gemini-hooks", "event-api", "browser"}
+PERSIST_SOURCES = {"claude-hooks", "gemini-hooks"}     # сесії з PID, які варто відновлювати після перезапуску
 
 # --- таймінги (с) ---
-EXACT_SUPPRESS = 120.0       # після останньої точної події приблизні джерела ще ігноруються
-BROWSER_TTL = 45.0           # браузерна сесія без heartbeat — вкладку закрито/зв'язок втрачено
-TASK_STALE = 20 * 60.0       # активне завдання без жодних подій і без відкритих інструментів
+EXACT_SUPPRESS = 120.0       # після останньої сесійної події імпульсні джерела ще ігноруються
+BROWSER_TTL = 120.0          # браузерна сесія без heartbeat (фонові вкладки Chrome троттлить до 1/хв)
+TASK_STALE = 20 * 60.0       # активне завдання без подій, без змін транскрипту і без інструментів
 TOOL_STALE = 2 * 60 * 60.0   # відкритий інструмент без PID-контролю (напр. довга збірка)
+SUBAGENT_STALE = 15 * 60.0   # субагент без жодних подій сесії
 SESSION_IDLE_TTL = 6 * 3600.0  # неактивна сесія без PID — забуваємо
 ERROR_SHOW = 20.0            # скільки показувати ERROR після помилки/аварії
+PROBE_SETTLE = 1.5           # с: транскрипт має «відстоятися», перш ніж шукати ознаку переривання
 DEDUP_SIZE = 4096
 MAX_SESSIONS = 64
 MAX_AGENTS = 32
+MAX_SUBAGENTS = 32
 LATE_TOLERANCE = 0.0         # подія з ts < останнього ts сесії вважається запізнілою
 
 ALIASES = {"CHATGPT": "GPT", "OPENAI": "GPT", "CLAUDE CODE": "CLAUDE", "CLAUDE-CODE": "CLAUDE", "BARD": "GEMINI"}
 NAME_RE = re.compile(r"^[A-Z0-9_\- ]{1,16}$")
 SESSION_RE = re.compile(r"^[A-Za-z0-9_\-.:]{1,128}$")
+
+INTERRUPT_MARKER = "[Request interrupted by user"   # службовий маркер Claude Code (не текст користувача)
+CONVERSATION_TYPES = {"user", "assistant", "system"}
 
 
 def normalize_name(name) -> str | None:
@@ -84,6 +99,37 @@ def clean_text(v, limit: int = 60) -> str:
     return v.strip()[:limit]
 
 
+def transcript_interrupted(tail: str) -> bool:
+    """Чи завершується транскрипт Claude Code (JSONL) службовим маркером переривання.
+
+    Розглядається лише ОСТАННІЙ запис розмови (user/assistant/system); службові записи
+    (attachment, queue-operation …) пропускаються. Повертає тільки True/False — вміст
+    не зберігається. Перший рядок хвоста може бути обрізаний — такі рядки ігноруються.
+    """
+    for line in reversed(tail.splitlines()):
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(rec, dict) or rec.get("type") not in CONVERSATION_TYPES:
+            continue
+        if rec.get("type") != "user":
+            return False
+        content = (rec.get("message") or {}).get("content")
+        if isinstance(content, list):
+            for item in content:
+                if isinstance(item, dict) and item.get("type") == "text" \
+                        and str(item.get("text", "")).startswith(INTERRUPT_MARKER):
+                    return True
+        elif isinstance(content, str) and content.startswith(INTERRUPT_MARKER):
+            return True
+        return False
+    return False
+
+
 class EventError(ValueError):
     pass
 
@@ -91,7 +137,7 @@ class EventError(ValueError):
 class Session:
     __slots__ = ("id", "agent", "source", "pid", "pid_ctime", "transcript", "created", "last_event", "last_ts",
                  "task_active", "task_started", "tools", "waiting", "thinking", "detail", "client", "ended",
-                 "error_at", "error_detail", "tool_seq", "closed_tools")
+                 "error_at", "error_detail", "tool_seq", "closed_tools", "subagents", "implicit", "probed")
 
     def __init__(self, sid: str, agent: str, source: str, now: float):
         self.id, self.agent, self.source = sid, agent, source
@@ -113,31 +159,57 @@ class Session:
         self.error_detail = ""
         self.tool_seq = 0
         self.closed_tools: "OrderedDict[str, None]" = OrderedDict()  # tool_end, що випередив tool_start
+        self.subagents: "OrderedDict[str, tuple[str, float]]" = OrderedDict()
+        self.implicit = False          # завдання почалося без task_start (фоновий агент після Stop)
+        self.probed = 0.0              # mtime транскрипту, який уже перевірено зондом
 
     @property
     def priority(self) -> int:
         return SOURCES.get(self.source, (EXACT, 2, ""))[1]
 
+    @property
+    def confidence(self) -> str:
+        return SOURCES.get(self.source, (EXACT,))[0]
+
+    @property
+    def busy(self) -> bool:
+        return self.task_active or bool(self.subagents)
+
     def state(self) -> str:
-        if not self.task_active:
+        if not self.busy:
             return IDLE
+        if self.waiting:          # дозвіл запитується вже після PreToolUse — очікування важливіше
+            return WAITING
         if self.tools:
             return TOOL_USE
-        if self.waiting:
-            return WAITING
         if self.thinking:
             return THINKING
         return WORKING
+
+    def started(self) -> float:
+        cands = [v[1] for v in self.subagents.values()]
+        if self.task_active and self.task_started:
+            cands.append(self.task_started)
+        return min(cands) if cands else self.created
 
     def end_task(self) -> None:
         self.task_active = False
         self.task_started = None
         self.tools.clear()
         self.waiting = self.thinking = False
+        self.implicit = False
+
+    def to_dict(self) -> dict:
+        return {"id": self.id, "agent": self.agent, "source": self.source, "pid": self.pid,
+                "pid_ctime": self.pid_ctime, "transcript": self.transcript, "created": self.created,
+                "last_event": self.last_event, "last_ts": self.last_ts, "task_active": self.task_active,
+                "task_started": self.task_started, "detail": self.detail, "client": self.client,
+                "tools": [[k, v[0], v[1]] for k, v in self.tools.items()],
+                "subagents": [[k, v[0], v[1]] for k, v in self.subagents.items()]}
 
 
 class Estimated:
-    """Приблизне джерело одного агента: «активність була о ts, тримати hold секунд»."""
+    """Імпульсне джерело одного агента: «активність була о ts, тримати hold секунд»."""
     __slots__ = ("source", "hold", "last", "detail", "streak_start")
 
     def __init__(self, source: str, hold: float):
@@ -164,8 +236,8 @@ class AgentInfo:
     def __init__(self, name: str):
         self.name = name
         self.estimated: dict[str, Estimated] = {}
-        self.last_exact = 0.0            # остання точна подія (для придушення приблизних)
-        self.last_source = ""            # точне джерело, яке востаннє надсилало події
+        self.last_exact = 0.0            # остання сесійна подія (для придушення імпульсних)
+        self.last_source = ""            # сесійне джерело, яке востаннє надсилало події
         self.last_detail = ""
         self.error_at = 0.0
         self.error_detail = ""
@@ -176,15 +248,20 @@ class AgentInfo:
 class ActivityModel:
     def __init__(self, clock: Callable[[], float] = time.time,
                  pid_alive: Callable[[int, float | None], bool | None] | None = None,
-                 file_mtime: Callable[[str], float | None] | None = None):
+                 file_mtime: Callable[[str], float | None] | None = None,
+                 transcript_probe: Callable[[str], bool] | None = None):
         self.clock = clock
         self.pid_alive = pid_alive        # (pid, ctime) -> True/False/None(невідомо)
         self.file_mtime = file_mtime      # шлях транскрипту -> mtime або None
+        self.transcript_probe = transcript_probe   # шлях -> True, якщо останній запис = переривання
         self.lock = threading.RLock()
         self.agents: dict[str, AgentInfo] = {}
         self.sessions: dict[str, Session] = {}
         self.seen: "OrderedDict[str, float]" = OrderedDict()
         self.log: list[str] = []          # короткий журнал подій для консолі (споживає tracker)
+        # діагностика джерел: {source: {"last_ok", "lost_at", "lost_reason", "error_at", "error"}}
+        self.source_stats: dict[str, dict] = {}
+        self.dirty = False                # є зміни для збереження сесій на диск
         for n in ("CLAUDE", "GEMINI", "GPT"):
             self._agent(n)
 
@@ -202,8 +279,20 @@ class ActivityModel:
         if len(self.log) > 200:
             del self.log[:100]
 
+    def _stat(self, source: str) -> dict:
+        return self.source_stats.setdefault(source, {"last_ok": 0.0, "lost_at": 0.0, "lost_reason": "",
+                                                     "error_at": 0.0, "error": ""})
+
+    def note_source_error(self, source, error: str) -> None:
+        """Реєструє проблему джерела (невірний токен, некоректні дані) — для діагностики."""
+        if source not in SESSION_SOURCES:
+            return
+        with self.lock:
+            st = self._stat(source)
+            st["error_at"], st["error"] = self.clock(), clean_text(error, 80)
+
     def set_available(self, agent: str, source: str, hold: float, available: bool = True) -> None:
-        """Реєструє приблизне джерело агента (напр. files для CLAUDE)."""
+        """Реєструє імпульсне джерело агента (напр. files для CLAUDE)."""
         with self.lock:
             a = self._agent(agent)
             if a is None:
@@ -213,7 +302,7 @@ class ActivityModel:
             a.estimated[source].hold = hold
             a.available = available or a.available
 
-    # ----------------------------------------------------- приблизні джерела --
+    # ----------------------------------------------------- імпульсні джерела --
     def touch_estimated(self, name, source: str, ts: float | None = None, detail: str = "",
                         hold: float | None = None, default_hold: float = 20.0) -> str | None:
         n = normalize_name(name)
@@ -231,7 +320,7 @@ class ActivityModel:
             est.touch(ts, clean_text(detail), hold if source == "api" else None)
         return n
 
-    # --------------------------------------------------------- точні події --
+    # --------------------------------------------------------- сесійні події --
     def apply_event(self, data: dict) -> dict:
         """Застосовує подію життєвого циклу. Кидає EventError на некоректних даних.
         Повертає {"ok": True, "agent": ..., "session": ..., "duplicate"/"late": bool}."""
@@ -247,8 +336,8 @@ class ActivityModel:
         if not isinstance(sid, str) or not SESSION_RE.match(sid):
             raise EventError("session_id: 1-128 символів [A-Za-z0-9_-.:]")
         source = data.get("source") or "event-api"
-        if source not in SOURCES or SOURCES[source][0] != EXACT:
-            raise EventError(f"source: одне з {[k for k, v in SOURCES.items() if v[0] == EXACT]}")
+        if source not in SESSION_SOURCES:
+            raise EventError(f"source: одне з {sorted(SESSION_SOURCES)}")
         event_id = data.get("event_id")
         if event_id is not None and (not isinstance(event_id, str) or not SESSION_RE.match(event_id)):
             raise EventError("event_id: 1-128 символів [A-Za-z0-9_-.:]")
@@ -277,7 +366,9 @@ class ActivityModel:
         detail = clean_text(data.get("detail"), 60)
         transcript = data.get("transcript")
         transcript = transcript if isinstance(transcript, str) and 0 < len(transcript) < 1024 else None
-        busy = data.get("busy")     # для heartbeat: авторитетний стан клієнта (браузер)
+        busy = data.get("busy")     # для heartbeat: авторитетний поточний стан клієнта (браузер)
+        background = data.get("background")   # Stop: кількість фонових задач (якщо відома)
+        background = background if isinstance(background, int) and not isinstance(background, bool) else None
 
         with self.lock:
             if event_id:
@@ -314,32 +405,38 @@ class ActivityModel:
             s.last_event = now
             a.last_exact = now
             a.last_source = source
+            st = self._stat(source)
+            st["last_ok"] = now
+            self.dirty = True
             if not late:
                 s.last_ts = ts
 
             if etype == "session_start":
                 pass
             elif etype == "task_start":
-                if late and s.task_active and s.task_started and ts < s.task_started:
-                    s.task_started = ts               # запізнілий початок того ж завдання
-                if not late:
-                    if not s.task_active:
-                        s.task_started = ts
-                    s.task_active = True
+                if late:
+                    if s.task_active and s.task_started and ts < s.task_started:
+                        s.task_started = ts           # запізнілий початок того ж завдання
+                else:
+                    # новий запит = нове завдання: таймер із нуля (навіть якщо попереднє
+                    # було перерване без жодної події — напр. Esc під час генерації)
+                    s.task_active, s.task_started, s.implicit = True, ts, False
                     s.tools.clear()
                     s.waiting = s.thinking = False
                     s.error_at = 0.0
                     s.detail = detail or "виконує завдання"
-            elif etype in ("task_end", "task_cancel"):
+            elif etype in ("task_end", "task_cancel", "idle"):
                 if not late:
                     s.end_task()
+                    if etype == "idle" or background == 0:
+                        s.subagents.clear()           # idle_prompt: фонових агентів уже немає
                     s.detail = detail or ("перервано" if etype == "task_cancel" else "завершено")
             elif etype == "tool_start":
                 if tool_id and tool_id in s.closed_tools:
                     s.closed_tools.pop(tool_id)       # асинхронні hooks: кінець прийшов раніше за початок
                 elif not late:
-                    if not s.task_active:          # інструмент поза запитом (напр. фоновий субагент)
-                        s.task_active, s.task_started = True, ts
+                    if not s.task_active:             # інструмент поза запитом (напр. фоновий субагент)
+                        s.task_active, s.task_started, s.implicit = True, ts, True
                     s.tool_seq += 1
                     s.tools[tool_id or f"{tool or 'tool'}#{s.tool_seq}"] = (tool or "інструмент", ts)
                     s.waiting = False
@@ -356,8 +453,23 @@ class ActivityModel:
                     match = next((k for k, v in s.tools.items() if tool and v[0] == tool), None)
                     s.tools.pop(match if match else next(iter(s.tools)))
                 s.waiting = False
-                if not late and s.task_active and not s.tools:
+                if s.implicit and not s.tools:
+                    s.end_task()                      # неявне завдання (фоновий інструмент) завершилось
+                    s.detail = "завершено"
+                elif not late and s.task_active and not s.tools:
                     s.detail = "обробляє результат"
+            elif etype == "subagent_start":
+                if not late:
+                    key = tool_id or f"agent#{s.tool_seq + 1}"
+                    s.tool_seq += 1
+                    if len(s.subagents) < MAX_SUBAGENTS:
+                        s.subagents[key] = (tool or "субагент", ts)
+                    s.detail = f"субагент: {tool}" if tool else "субагент"
+            elif etype == "subagent_end":
+                if tool_id and tool_id in s.subagents:
+                    s.subagents.pop(tool_id)
+                elif s.subagents and not tool_id:
+                    s.subagents.popitem(last=False)
             elif etype == "waiting":
                 if not late:
                     if not s.task_active:
@@ -379,6 +491,7 @@ class ActivityModel:
                         s.detail = "завершено"
             elif etype == "session_end":
                 s.end_task()
+                s.subagents.clear()
                 s.ended = True
                 s.detail = detail or "сесію завершено"
                 self.sessions.pop(sid, None)
@@ -395,6 +508,25 @@ class ActivityModel:
                     "state": s.state() if not s.ended else IDLE}
 
     # ------------------------------------------------------- життєздатність --
+    def _probe_interrupt(self, s: Session, now: float, mtime: float | None) -> None:
+        """Esc у Claude Code не викликає hooks: шукаємо структурну ознаку в транскрипті."""
+        if (self.transcript_probe is None or not s.transcript or not s.task_active
+                or s.source != "claude-hooks" or not mtime):
+            return
+        # транскрипт змінився ПІСЛЯ останньої hook-події і вже «відстоявся»
+        if mtime <= s.last_event + 0.2 or now - mtime < PROBE_SETTLE or mtime == s.probed:
+            return
+        s.probed = mtime
+        try:
+            hit = self.transcript_probe(s.transcript)
+        except Exception:
+            hit = False
+        if hit:
+            s.end_task()
+            s.detail = "перервано (Esc)"
+            self.dirty = True
+            self._note(f"{s.agent}: сесія {s.id[:12]} — завдання перервано користувачем")
+
     def _gc(self, now: float, force: bool = False) -> None:
         """Перевіряє життєздатність сесій. Викликається під lock."""
         for sid, s in list(self.sessions.items()):
@@ -409,11 +541,16 @@ class ActivityModel:
                     dead_reason = "немає зв'язку з вкладкою"
             elif dead_reason is None:
                 fresh = s.last_event
+                mtime = None
                 if s.transcript and self.file_mtime is not None:
-                    m = self.file_mtime(s.transcript)
-                    if m:
-                        fresh = max(fresh, min(m, now))
+                    mtime = self.file_mtime(s.transcript)
+                    if mtime:
+                        fresh = max(fresh, min(mtime, now))
+                self._probe_interrupt(s, now, mtime)
                 idle_for = now - fresh
+                if s.subagents and idle_for > SUBAGENT_STALE:
+                    s.subagents.clear()
+                    self._note(f"{s.agent}: сесія {sid[:12]} — субагенти без подій, вважаються завершеними")
                 if s.task_active:
                     limit = TOOL_STALE if s.tools else TASK_STALE
                     if alive is True and s.tools:
@@ -421,51 +558,103 @@ class ActivityModel:
                     if idle_for > limit:
                         s.end_task()
                         s.detail = "немає подій — завдання вважається завершеним"
+                        self.dirty = True
                         self._note(f"{s.agent}: сесія {sid[:12]} — завдання застаріло")
-                elif alive is not True and idle_for > SESSION_IDLE_TTL:
+                elif not s.subagents and alive is not True and idle_for > SESSION_IDLE_TTL:
                     dead_reason = "давно неактивна"
-            if force and dead_reason is None and not s.task_active and alive is not True:
+            if force and dead_reason is None and not s.busy and alive is not True:
                 dead_reason = "очищення"
             if dead_reason:
                 a = self.agents.get(s.agent)
-                if s.task_active and dead_reason == "процес завершився" and a is not None:
+                if s.busy and dead_reason == "процес завершився" and a is not None:
                     a.error_at, a.error_detail = now, "аварійне завершення сесії"
+                if dead_reason in ("процес завершився", "немає зв'язку з вкладкою"):
+                    st = self._stat(s.source)
+                    st["lost_at"], st["lost_reason"] = now, dead_reason
                 self.sessions.pop(sid, None)
+                self.dirty = True
                 self._note(f"{s.agent}: сесія {sid[:12]} закрита ({dead_reason})")
 
     def check_liveness(self) -> None:
         with self.lock:
             self._gc(self.clock())
 
+    # --------------------------------------------------------- збереження --
+    def dump(self) -> list[dict]:
+        """Сесії, які варто відновити після перезапуску трекера (hooks із відомим PID)."""
+        with self.lock:
+            self.dirty = False
+            return [s.to_dict() for s in self.sessions.values() if s.source in PERSIST_SOURCES and s.pid]
+
+    def restore(self, items) -> int:
+        """Відновлює сесії, чиї процеси-власники досі живі. Повертає кількість відновлених."""
+        if not isinstance(items, list):
+            return 0
+        n = 0
+        with self.lock:
+            now = self.clock()
+            for d in items[:MAX_SESSIONS]:
+                try:
+                    sid, agent, source, pid = d["id"], normalize_name(d["agent"]), d["source"], d.get("pid")
+                    if (not isinstance(sid, str) or not SESSION_RE.match(sid) or not agent
+                            or source not in PERSIST_SOURCES or not isinstance(pid, int) or sid in self.sessions):
+                        continue
+                    if self.pid_alive is None or self.pid_alive(pid, d.get("pid_ctime")) is not True:
+                        continue
+                    a = self._agent(agent)
+                    if a is None:
+                        continue
+                    s = Session(sid, agent, source, float(d.get("created") or now))
+                    s.pid, s.pid_ctime = pid, d.get("pid_ctime")
+                    s.transcript = d.get("transcript") if isinstance(d.get("transcript"), str) else None
+                    s.last_event = min(float(d.get("last_event") or now), now)
+                    s.last_ts = float(d.get("last_ts") or 0.0)
+                    s.task_active = bool(d.get("task_active"))
+                    s.task_started = d.get("task_started") if s.task_active else None
+                    s.detail = clean_text(d.get("detail"), 60)
+                    s.client = clean_text(d.get("client"), 24)
+                    for k, name, t in (d.get("tools") or [])[:MAX_SUBAGENTS]:
+                        s.tools[str(k)] = (clean_text(name, 40), float(t))
+                    for k, name, t in (d.get("subagents") or [])[:MAX_SUBAGENTS]:
+                        s.subagents[str(k)] = (clean_text(name, 40), float(t))
+                    self.sessions[sid] = s
+                    a.last_exact, a.last_source = now, source
+                    n += 1
+                    self._note(f"{agent}: сесію {sid[:12]} відновлено після перезапуску трекера")
+                except (KeyError, TypeError, ValueError):
+                    continue
+        return n
+
     # --------------------------------------------------------------- знімок --
     def _snapshot(self, a: AgentInfo, now: float) -> dict:
         sessions = [s for s in self.sessions.values() if s.agent == a.name]
-        exact = [s for s in sessions if SOURCES.get(s.source, (EXACT,))[0] == EXACT]
-        active = [s for s in exact if s.task_active]
-        suppress = bool(exact) or (a.last_exact and now - a.last_exact < EXACT_SUPPRESS)
+        active = [s for s in sessions if s.busy]
+        suppress = bool(sessions) or (a.last_exact and now - a.last_exact < EXACT_SUPPRESS)
 
         state, started, detail, source, conf, tool = IDLE, None, "", None, None, ""
-        last_event = max([s.last_event for s in exact] + [a.last_exact or 0.0]) or None
+        last_event = max([s.last_event for s in sessions] + [a.last_exact or 0.0]) or None
+        background = sum(len(s.subagents) for s in sessions)
         if active:
             best = max(active, key=lambda s: (STATE_PRIORITY.get(s.state(), 0), s.priority))
             state = best.state()
-            started = min(s.task_started or s.created for s in active)
+            started = min(s.started() for s in active)
             detail = best.detail
             if best.tools:
                 tool = next(reversed(best.tools.values()))[0]
             top = max(active, key=lambda s: s.priority)
-            source, conf = top.source, EXACT
+            source, conf = top.source, top.confidence
         else:
-            err_at = max([a.error_at] + [s.error_at for s in exact])
+            err_at = max([a.error_at] + [s.error_at for s in sessions])
             if err_at and now - err_at < ERROR_SHOW:
-                state, detail, conf = ERROR, a.error_detail or "помилка", EXACT
-                source = exact[0].source if exact else None
-            elif exact:
-                top = max(exact, key=lambda s: s.priority)
-                source, conf, detail = top.source, EXACT, top.detail
+                state, detail = ERROR, a.error_detail or "помилка"
+                src = sessions[0].source if sessions else (a.last_source or None)
+                source, conf = src, SOURCES.get(src, (EXACT,))[0] if src else EXACT
+            elif sessions:
+                top = max(sessions, key=lambda s: s.priority)
+                source, conf, detail = top.source, top.confidence, top.detail
             elif a.last_source:
-                # сесій зараз немає, але точне джерело підключене (hooks уже надсилали події)
-                source, conf, detail = a.last_source, EXACT, a.last_detail
+                # сесій зараз немає, але сесійне джерело підключене (уже надсилало події)
+                source, conf, detail = a.last_source, SOURCES[a.last_source][0], a.last_detail
             if state == IDLE and not suppress:
                 live = [e for e in a.estimated.values() if e.active(now)]
                 if live:
@@ -478,7 +667,7 @@ class ActivityModel:
                     source, conf = e.source, ESTIMATED
                     if not detail:
                         detail = e.detail
-        available = (a.available or bool(exact) or bool(a.last_source)
+        available = (a.available or bool(sessions) or bool(a.last_source)
                      or any(e.last for e in a.estimated.values()))
         if state == IDLE and not available:
             state = OFFLINE
@@ -488,11 +677,10 @@ class ActivityModel:
         working = state in BUSY_STATES
         est_hold = 0.0
         seconds_left = 0.0
-        if working and conf == ESTIMATED:
-            e = a.estimated.get(source)
-            if e:
-                est_hold = e.hold
-                seconds_left = max(0.0, e.hold - (now - e.last))
+        if working and source in a.estimated and not active:
+            e = a.estimated[source]
+            est_hold = e.hold
+            seconds_left = max(0.0, e.hold - (now - e.last))
         return {
             # --- сумісність v2.0 ---
             "working": working,
@@ -510,8 +698,10 @@ class ActivityModel:
             "task_duration": round(max(0.0, now - started), 1) if started else 0.0,
             "last_event": last_event,
             "active_sessions": len(active),
-            "sessions": len(exact),
+            "sessions": len(sessions),
             "tool": tool,
+            # --- v2.1.1 ---
+            "subagents": background,
         }
 
     def snapshot(self) -> dict:
@@ -528,13 +718,27 @@ class ActivityModel:
                 out[name] = snap
             return out
 
+    def source_report(self) -> dict:
+        """Для діагностики інтеграцій: живі сесії та статистика кожного сесійного джерела."""
+        with self.lock:
+            now = self.clock()
+            out = {}
+            for src in SESSION_SOURCES:
+                st = dict(self._stat(src))
+                st["live"] = sum(1 for s in self.sessions.values() if s.source == src)
+                st["busy"] = sum(1 for s in self.sessions.values() if s.source == src and s.busy)
+                st["now"] = now
+                out[src] = st
+            return out
+
     def session_list(self) -> list[dict]:
         with self.lock:
             now = self.clock()
             return [{"session_id": s.id, "agent": s.agent, "source": s.source, "state": s.state(),
                      "task_started": s.task_started, "last_event": s.last_event,
                      "idle_for": round(now - s.last_event, 1), "tools": len(s.tools),
-                     "pid": s.pid, "client": s.client} for s in self.sessions.values()]
+                     "subagents": len(s.subagents), "pid": s.pid, "client": s.client}
+                    for s in self.sessions.values()]
 
     def drain_log(self) -> list[str]:
         with self.lock:

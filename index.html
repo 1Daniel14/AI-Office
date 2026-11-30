@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8">
-<title>AI OFFICE v2.1</title>
+<title>AI OFFICE v2.1.1</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
   html, body { margin: 0; height: 100%; background: #120e1a; overflow: hidden; user-select: none;
@@ -51,6 +51,11 @@
   .ai-src { font-size: 10px; color: #7a5a3a; margin-top: 3px; }
   .ai-conf { padding: 0 3px; border: 1px solid #c99a55; }
   .ai-conf.exact { background: #d6f0c8; color: #1f6b2a; border-color: #5a9a4a; }
+  .integ { font-size: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 3px 0;
+    border-bottom: 1px dashed #e0c08a; }
+  .integ b { flex: 0 0 118px; } .integ-ago { color: #7a5a3a; margin-left: auto; }
+  .integ-hint { flex-basis: 100%; color: #8a6a4a; font-size: 9px; }
+  .integ-off { font-size: 10px; color: #8a6a4a; }
   .ai-conf.est { background: #fbe0b0; color: #8a4a12; border-color: #c99a55; }
   .rm { padding: 0 5px; }
   .addrow { display: flex; gap: 4px; align-items: center; }
@@ -71,7 +76,7 @@
 <button id="mini" class="btn hidden" title="Відкрити панель (H)">🤖</button>
 <div id="panel">
   <div class="ph">
-    <span class="title">⚙ AI OFFICE <small>v2.1</small></span>
+    <span class="title">⚙ AI OFFICE <small>v2.1.1</small></span>
     <span id="conn" class="off" title="Стан локального трекера">● офлайн</span>
     <span id="winbtns">
       <button class="btn" id="wMin" title="Згорнути вікно">_</button>
@@ -87,6 +92,9 @@
       <input type="color" id="newColor" value="#e05a8a" title="Колір">
       <button class="btn" id="addAgent">+ Агент</button>
     </div>
+
+    <div class="sec">Інтеграції</div>
+    <div id="integ"></div>
 
     <div class="sec">Сезон</div>
     <div class="seg" id="season">

@@ -17,7 +17,23 @@ const DATA_DIR = process.env.AI_OFFICE_DATA_DIR ||
   (process.platform === 'win32'
     ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'AI-Office')
     : path.join(os.homedir(), '.local', 'share', 'AI-Office'));
-const BASE_URL = process.env.AI_OFFICE_URL || 'http://127.0.0.1:8765';
+const DEFAULT_URL = 'http://127.0.0.1:8765';
+
+function pidAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+/** Адреса трекера: AI_OFFICE_URL > server.json (якщо процес живий) > типова 127.0.0.1:8765. */
+function resolveBaseUrl() {
+  if (process.env.AI_OFFICE_URL) return process.env.AI_OFFICE_URL;
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'server.json'), 'utf8'));
+    if (j && Number.isInteger(j.port) && j.port > 0 && j.port < 65536 && (!j.pid || pidAlive(j.pid))) {
+      return `http://127.0.0.1:${j.port}`;
+    }
+  } catch { /* немає файлу — типовий порт */ }
+  return DEFAULT_URL;
+}
+const BASE_URL = resolveBaseUrl();
 const TIMEOUT_MS = Number(process.env.AI_OFFICE_TIMEOUT_MS) || 1500;
 const DEBUG = process.env.AI_OFFICE_HOOK_DEBUG === '1';
 
@@ -81,4 +97,4 @@ function safeId(v) {
   return typeof v === 'string' && /^[A-Za-z0-9_\-.:]{1,128}$/.test(v) ? v : '';
 }
 
-module.exports = { readStdinJson, sendEvent, label, safeId, debug, DATA_DIR, BASE_URL };
+module.exports = { readStdinJson, sendEvent, label, safeId, debug, resolveBaseUrl, DATA_DIR, BASE_URL };

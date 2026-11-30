@@ -54,7 +54,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-__version__ = "2.1"
+__version__ = "2.1.1"
 IS_WIN = sys.platform == "win32"
 
 try:
@@ -112,6 +112,11 @@ CLAUDE_HOLD = 10.0      # с: активність файлів ~/.claude (ре�
 APP_HOLD = 20.0         # с: мінімальний WORKING після Enter/кліку (резерв)
 LIVENESS_POLL = 2.0     # с: перевірка життєздатності сесій
 MAX_BODY = 8192
+PORT_FALLBACK = 10      # якщо 8765 зайнятий чужою програмою — пробуємо 8766…8775
+APP_ID = "AI Office"
+TRANSCRIPT_TAIL = 32 * 1024   # байт з кінця транскрипту для пошуку ознаки переривання
+HOOK_MARKER = "ai_office_hook.js"
+SETTINGS_SCAN = 15.0    # с: як часто перевіряти, чи встановлені hooks у settings.json
 CLAUDE_POLL = 2.0       # с: період сканування ~/.claude
 FOCUS_POLL = 0.5        # с: період опитування активного вікна
 SKIP_DIRS = {"plugins", "node_modules", ".git", "statsig", "local", "cache", "__pycache__"}
@@ -305,6 +310,137 @@ def file_mtime(path: str) -> float | None:
         return None
 
 
+def transcript_probe(path: str) -> bool:
+    """Чи закінчується транскрипт Claude Code маркером переривання (Esc).
+    Читає лише хвіст файлу в пам'ять і повертає True/False — нічого не зберігає й не передає."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - TRANSCRIPT_TAIL))
+            tail = f.read().decode("utf-8", errors="ignore")
+    except OSError:
+        return False
+    return act.transcript_interrupted(tail)
+
+
+def read_json(path: Path, default):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def write_json_atomic(path: Path, obj) -> bool:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        return False
+
+
+def hooks_installed(settings_path: Path) -> dict:
+    """Скільки подій у settings.json мають hook AI Office (лише читання)."""
+    data = read_json(settings_path, None)
+    if not isinstance(data, dict):
+        return {"file": settings_path.is_file(), "events": 0}
+    hooks = data.get("hooks") if isinstance(data.get("hooks"), dict) else {}
+    n = 0
+    for groups in hooks.values():
+        if isinstance(groups, list) and any(
+                isinstance(g, dict) and isinstance(g.get("hooks"), list)
+                and any(isinstance(h, dict) and HOOK_MARKER in str(h.get("command", "")) for h in g["hooks"])
+                for g in groups):
+            n += 1
+    return {"file": True, "events": n}
+
+
+INTEGRATIONS = {
+    # ключ: (джерело подій, людська назва, підказка як підключити)
+    "claude": ("claude-hooks", "Claude Code", "setup_integrations.bat → 2, потім перезапустіть Claude Code"),
+    "gemini": ("gemini-hooks", "Gemini CLI", "setup_integrations.bat → 3, потім перезапустіть Gemini CLI"),
+    "browser": ("browser", "Розширення браузера", "setup_integrations.bat → 4 (завантажити розширення)"),
+}
+
+
+class IntegrationMonitor:
+    """Відрізняє «встановлено» (є налаштування / пейринг) від «реально надходять події»."""
+
+    def __init__(self, data_dir: Path, settings_files: dict[str, Path]):
+        self.path = data_dir / "integrations.json"
+        self.settings_files = settings_files
+        self.state = read_json(self.path, {})
+        if not isinstance(self.state, dict):
+            self.state = {}
+        self.configured: dict[str, dict] = {}
+        self.scanned = 0.0
+        self.dirty = False
+        self.lock = threading.Lock()
+
+    def mark(self, key: str, field: str, value) -> None:
+        with self.lock:
+            entry = self.state.setdefault(key, {})
+            if entry.get(field) != value:
+                entry[field] = value
+                self.dirty = True
+
+    def scan(self, force: bool = False) -> None:
+        now = time.time()
+        if not force and now - self.scanned < SETTINGS_SCAN:
+            return
+        self.scanned = now
+        res = {k: hooks_installed(p) for k, p in self.settings_files.items()}
+        with self.lock:
+            self.configured = res
+
+    def save(self) -> None:
+        with self.lock:
+            if not self.dirty:
+                return
+            data = json.loads(json.dumps(self.state))
+            self.dirty = False
+        write_json_atomic(self.path, data)
+
+    def report(self, stats: dict) -> dict:
+        """stats — ActivityModel.source_report(). Повертає стан кожної інтеграції для панелі."""
+        self.scan()
+        out = {}
+        with self.lock:
+            for key, (src, label, hint) in INTEGRATIONS.items():
+                st = stats.get(src, {})
+                now = st.get("now") or time.time()
+                saved = self.state.get(key, {})
+                last_ok = max(st.get("last_ok") or 0.0, saved.get("last_event") or 0.0)
+                if st.get("last_ok"):
+                    self.state.setdefault(key, {})
+                    if (saved.get("last_event") or 0) + 30 < st["last_ok"]:
+                        self.state[key]["last_event"] = st["last_ok"]
+                        self.dirty = True
+                conf = self.configured.get(key)
+                configured = bool(conf and conf.get("events")) if key != "browser" else bool(saved.get("paired_at"))
+                if st.get("error_at") and st["error_at"] > (st.get("last_ok") or 0.0):
+                    state, note = "error", st.get("error") or "помилка"
+                elif st.get("live"):
+                    state, note = "connected", f"активних сесій: {st['live']}"
+                elif st.get("lost_at") and st["lost_at"] >= (st.get("last_ok") or 0.0):
+                    state, note = "no_link", st.get("lost_reason") or "зв'язок втрачено"
+                elif last_ok:
+                    state, note = "connected", "події надходили" if configured or key == "browser" else                         "події надходять, але hooks не знайдено в settings.json"
+                elif configured:
+                    state, note = "configured", "очікування першої події"
+                else:
+                    state, note = "not_connected", "не підключено"
+                out[key] = {"state": state, "label": label, "note": note, "hint": hint,
+                            "configured": configured, "last_event": last_ok or None,
+                            "last_event_ago": round(now - last_ok, 1) if last_ok else None,
+                            "live": st.get("live", 0),
+                            "hook_events": conf.get("events") if conf else None}
+        return out
+
+
 def resolve_owner(source: str, hook_pid) -> tuple[int, float] | None:
     """Знаходить серед предків hook-процесу сам Claude Code / Gemini CLI."""
     rule = OWNER_RULES.get(source)
@@ -352,17 +488,25 @@ class TokenStore:
 
 class Tracker:
     def __init__(self, claude_dir: Path, verbose: bool = True, token_dir: Path | None = None,
-                 fallback: bool = True):
+                 fallback: bool = True, data_dir: Path | None = None, settings_files: dict | None = None):
         self.claude_dir = claude_dir
         self.verbose = verbose
         self.fallback = fallback      # резервні (приблизні) джерела: файли ~/.claude, вікна
-        self.lock = threading.Lock()  # захищає active / sources_seen; моделлю керує її власний lock
-        self.model = act.ActivityModel(pid_alive=pid_alive, file_mtime=file_mtime)
+        self.data_dir = data_dir or token_dir or DATA_DIR
+        self.lock = threading.Lock()  # захищає active; моделлю керує її власний lock
+        self.model = act.ActivityModel(pid_alive=pid_alive, file_mtime=file_mtime, transcript_probe=transcript_probe)
+        self.sessions_path = self.data_dir / "sessions.json"
+        restored = self.model.restore(read_json(self.sessions_path, []))
+        if restored and verbose:
+            print(f"[{now_str()}] Відновлено живих сесій після перезапуску: {restored}")
+        if settings_files is None:
+            settings_files = {"claude": claude_dir / "settings.json",
+                              "gemini": Path.home() / ".gemini" / "settings.json"}
+        self.integrations = IntegrationMonitor(self.data_dir, settings_files)
         self.model.set_available("CLAUDE", "files", CLAUDE_HOLD, fallback and claude_dir.is_dir())
         for n in ("GEMINI", "GPT"):
             self.model.set_available(n, "window", APP_HOLD, fallback and IS_WIN and kb is not None)
-        self.token = TokenStore(token_dir or DATA_DIR)
-        self.sources_seen: dict[str, float] = {}
+        self.token = TokenStore(token_dir or self.data_dir)
         self.active: dict = {"title": "", "process": "", "agent": None}
         self.events: queue.Queue = queue.Queue(maxsize=256)
         self.stop = threading.Event()
@@ -399,19 +543,31 @@ class Tracker:
             owner = resolve_owner(source, hook_pid)   # поза lock: psutil може бути повільним
             if owner:
                 data["pid"], data["pid_ctime"] = owner
-        res = self.model.apply_event(data)
-        with self.lock:
-            self.sources_seen[str(source or "event-api")] = time.time()
-        return res
+        try:
+            return self.model.apply_event(data)
+        except act.EventError as exc:
+            self.model.note_source_error(source, f"некоректна подія: {exc}")
+            raise
+
+    def save_state(self) -> None:
+        """Зберігає живі hook-сесії (для відновлення після падіння трекера) і стан інтеграцій."""
+        if self.model.dirty:
+            write_json_atomic(self.sessions_path, self.model.dump())
+        self.integrations.save()
 
     def status(self, private: bool = True) -> dict:
         now = time.time()
         agents = self.model.snapshot()
+        if not private:
+            # стороннім клієнтам (розширення, file://) — без заголовків вікон і шляхів файлів
+            for a in agents.values():
+                if a.get("source") in ("window", "files", "api") or a.get("confidence") == act.ESTIMATED:
+                    a["detail"] = ""
         with self.lock:
             active = dict(self.active) if private else {"agent": self.active.get("agent")}
-            seen = {k: round(now - v, 1) for k, v in self.sources_seen.items()}
-        out = {"version": __version__, "agents": agents, "active_window": active, "features": self.features,
-               "integrations": seen, "server_time": now, "uptime": round(now - self.started, 1)}
+        out = {"version": __version__, "app": APP_ID, "agents": agents, "active_window": active,
+               "features": self.features, "integrations": self.integrations.report(self.model.source_report()),
+               "server_time": now, "uptime": round(now - self.started, 1)}
         if private:
             out["sessions"] = self.model.session_list()
         return out
@@ -434,6 +590,7 @@ class Tracker:
         while not self.stop.wait(LIVENESS_POLL):
             try:
                 self.model.check_liveness()
+                self.save_state()
             except Exception as exc:
                 if self.verbose:
                     print(f"[{now_str()}] помилка перевірки сесій: {exc}")
@@ -523,6 +680,7 @@ def make_handler(tracker: Tracker, port: int = DEFAULT_PORT):
 
     class Handler(SimpleHTTPRequestHandler):
         server_version = f"AIOffice/{__version__}"
+        timeout = 15          # с: завислі з'єднання не тримають потоки вічно
 
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=str(ROOT), **kwargs)
@@ -609,7 +767,7 @@ def make_handler(tracker: Tracker, port: int = DEFAULT_PORT):
                     return self._deny(421, "невідомий Host")
                 kind = self._origin_kind()
                 if url.path == "/api/health":
-                    return self._json(200, {"ok": True, "version": __version__})
+                    return self._json(200, {"ok": True, "app": APP_ID, "version": __version__})
                 if kind == "foreign":
                     return self._deny()
                 if url.path == "/api/status":
@@ -663,7 +821,10 @@ def make_handler(tracker: Tracker, port: int = DEFAULT_PORT):
                 self._drain()
                 if kind not in ("extension", "local"):
                     return self._deny(403, "пейринг доступний лише браузерному розширенню")
-                return self._json(200, {"ok": True, "token": tracker.token.value, "version": __version__})
+                if kind == "extension":
+                    tracker.integrations.mark("browser", "paired_at", time.time())
+                return self._json(200, {"ok": True, "app": APP_ID, "token": tracker.token.value,
+                                        "version": __version__})
             if url.path not in ("/api/activity", "/api/event"):
                 self._drain()
                 return self._json(404, {"ok": False, "error": "not found"})
@@ -675,6 +836,7 @@ def make_handler(tracker: Tracker, port: int = DEFAULT_PORT):
                 return self._activity(data)
             # /api/event — лише з токеном
             if not self._token_ok(data):
+                tracker.model.note_source_error(data.get("source"), "невірний або відсутній токен")
                 return self._deny(401, "потрібен токен (заголовок X-AI-Office-Token)")
             data.pop("token", None)
             try:
@@ -740,7 +902,8 @@ def server_alive(url: str) -> bool:
     import urllib.request
     try:
         with urllib.request.urlopen(url + "api/health", timeout=2) as r:
-            return b'"ok"' in r.read()
+            body = r.read()
+            return b'"ok": true' in body and (b'"version"' in body or b"AIOffice" in r.headers.get("Server", "").encode())
     except Exception:
         return False
 
@@ -775,7 +938,9 @@ def main() -> int:
                     help="фоновий трекер без вікна (те саме, що --window none)")
     ap.add_argument("--no-fallback", action="store_true",
                     help="вимкнути приблизні джерела (файли ~/.claude, Enter/клік у вікнах)")
-    ap.add_argument("--data-dir", default=None, help="папка для api_token (типово %%LOCALAPPDATA%%/AI-Office)")
+    ap.add_argument("--data-dir", default=None,
+                    help="папка для api_token, server.json, sessions.json (типово %%LOCALAPPDATA%%/AI-Office)")
+    ap.add_argument("--strict-port", action="store_true", help="не шукати вільний порт, якщо --port зайнятий")
     args = ap.parse_args()
     if args.headless:
         args.window = "none"
@@ -787,25 +952,49 @@ def main() -> int:
     url = f"http://{args.host}:{args.port}/"
     print(f"[{now_str()}] AI OFFICE v{__version__} старт (frozen={FROZEN}, ресурси={ROOT})")
 
-    tracker = Tracker(Path(args.claude_dir).expanduser(), verbose=not args.quiet,
-                      token_dir=Path(args.data_dir) if args.data_dir else None, fallback=not args.no_fallback)
-    try:
-        httpd = ThreadingHTTPServer((args.host, args.port), make_handler(tracker, args.port))
-    except OSError:
-        if server_alive(url):
-            print(f"Порт {args.port} зайнятий — трекер уже запущено. Відкриваю вікно до нього.")
+    data_dir = Path(args.data_dir) if args.data_dir else DATA_DIR
+    # Порт: спершу запитаний; якщо він зайнятий іншим AI Office — під'єднуємося до нього;
+    # якщо чужою програмою — пробуємо наступні (крім --strict-port), а hooks і
+    # розширення знайдуть фактичний порт через server.json / пошук.
+    ports = [args.port] + ([] if args.strict_port else [args.port + i for i in range(1, PORT_FALLBACK + 1)])
+    httpd = None
+    for port in ports:
+        purl = f"http://{args.host}:{port}/"
+        if server_alive(purl):
+            print(f"[{now_str()}] AI OFFICE уже працює на порту {port}.")
             if args.window != "none":
-                open_app_window(url, ww, wh)
+                print("Відкриваю вікно до запущеного трекера.")
+                open_app_window(purl, ww, wh)
+            else:
+                print("Фоновий трекер уже запущено — другий екземпляр не потрібен.")
             return 0
-        print(f"Порт {args.port} зайнятий іншою програмою. Спробуйте --port 8766.")
+        try:
+            httpd = ThreadingHTTPServer((args.host, port), None)
+            break
+        except OSError:
+            print(f"[{now_str()}] Порт {port} зайнятий іншою програмою.")
+    if httpd is None:
+        msg = f"Порти {ports[0]}–{ports[-1]} зайняті іншими програмами. Спробуйте --port 9765."
+        print(msg)
         if FROZEN and IS_WIN and LOG_PATH is not None:  # без консолі — показати повідомлення
             try:
-                ctypes.windll.user32.MessageBoxW(None, f"Порт {args.port} зайнятий іншою програмою.",
-                                                 "AI OFFICE", 0x10)
+                ctypes.windll.user32.MessageBoxW(None, msg, "AI OFFICE", 0x10)
             except Exception:
                 pass
         return 1
+    if port != args.port:
+        print(f"[{now_str()}] ! Використовую резервний порт {port}. Hooks знайдуть його через server.json;"
+              f" розширення — автоматичним пошуком.")
+    args.port = port
+    url = f"http://{args.host}:{port}/"
+
+    tracker = Tracker(Path(args.claude_dir).expanduser(), verbose=not args.quiet,
+                      data_dir=data_dir, fallback=not args.no_fallback)
+    httpd.RequestHandlerClass = make_handler(tracker, port)
     httpd.daemon_threads = True
+    server_file = data_dir / "server.json"
+    write_json_atomic(server_file, {"app": APP_ID, "version": __version__, "port": port, "pid": os.getpid(),
+                                    "url": url.rstrip("/"), "started": time.time()})
     tracker.start()
     threading.Thread(target=httpd.serve_forever, name="http", daemon=True).start()
 
@@ -845,6 +1034,12 @@ def main() -> int:
     finally:
         print(f"[{now_str()}] Завершення: {reason}")
         tracker.stop.set()
+        try:
+            tracker.save_state()
+            if read_json(server_file, {}).get("pid") == os.getpid():
+                server_file.unlink()
+        except Exception:
+            pass
         try:
             httpd.shutdown()
             httpd.server_close()

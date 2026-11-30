@@ -17,12 +17,15 @@
   button:hover { background: #f0d49a; }
   #status { margin-top: 12px; padding: 5px; border: 2px dashed #c99a55; background: #fbeccb; }
   .ok { color: #1f6b2a; } .bad { color: #9a2a1a; }
+  table { width: 100%; border-collapse: collapse; font-size: 10px; margin-top: 4px; }
+  th, td { border: 1px solid #c99a55; padding: 2px 4px; text-align: left; vertical-align: top; }
+  th { background: #e8c584; } td.busy { background: #7bd389; font-weight: bold; } code { font-size: 9px; word-break: break-all; }
   .hint { font-size: 10px; color: #8a6a4a; margin-top: 10px; line-height: 1.4; }
 </style>
 </head>
 <body>
 <div class="box">
-  <h1>⚙ AI OFFICE · трекер браузера v2.1</h1>
+  <h1>⚙ AI OFFICE · трекер браузера v2.1.1</h1>
   <div class="pb">
     <label for="url">Адреса трекера</label>
     <input type="text" id="url" placeholder="http://127.0.0.1:8765">
@@ -33,11 +36,15 @@
       <button id="save">Зберегти</button>
       <button id="check">Перевірити зв'язок</button>
     </div>
-    <label><input type="checkbox" id="debug"> діагностика в консолі сторінки (яка ознака генерації спрацювала)</label>
+    <label><input type="checkbox" id="debug"> діагностика також у консолі сторінки</label>
     <div id="status">…</div>
+    <label>Діагностика вкладок (оновлюється щосекунди)</label>
+    <table><thead><tr><th>Сайт</th><th>Генерація</th><th>Ознака (CSS-селектор)</th><th>Остання подія → результат</th></tr></thead>
+      <tbody id="diag"><tr><td colspan="4">немає відкритих вкладок ChatGPT / Gemini / Claude</td></tr></tbody></table>
     <div class="hint">Розширення надсилає лише технічні метадані: «почалась / закінчилась генерація»,
       ідентифікатор вкладки та назву сайту. Текст розмов, промпти, відповіді, cookies і токени сайтів
-      не читаються і не передаються. Токен вручну: файл <b>%LOCALAPPDATA%\AI-Office\api_token</b>.</div>
+      не читаються і не передаються; у діагностиці видно лише технічні ознаки інтерфейсу.
+      Ознаки сайтів не перевірені гарантовано — у AI Office це джерело позначено «Приблизний». Токен вручну: файл <b>%LOCALAPPDATA%\AI-Office\api_token</b>.</div>
   </div>
 </div>
 <script src="options.js"></script>

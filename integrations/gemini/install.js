@@ -25,7 +25,7 @@ const plan = [
 
 if (require.main === module) {
   run({
-    title: 'AI OFFICE v2.1 — hooks для Gemini CLI',
+    title: 'AI OFFICE v2.1.1 — hooks для Gemini CLI',
     defaultSettings: path.join(os.homedir(), '.gemini', 'settings.json'),
     plan,
   });

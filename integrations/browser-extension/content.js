@@ -1,10 +1,12 @@
 'use strict';
-/* AI OFFICE v2.1 — content script: стежить за ознаками генерації на сторінці
+/* AI OFFICE v2.1.1 — content script: стежить за ознаками генерації на сторінці
  * й повідомляє service worker (background.js). Сам нічого не надсилає в мережу.
  *
  * Сесія = одне завантаження сторінки у вкладці (новий id після оновлення).
  * Події: session_start, task_start, task_end, heartbeat (кожні 15 с, з полем busy),
- * session_end (pagehide). Дані: лише тип події, id сесії, агент, сайт.
+ * session_end (pagehide). Дані: лише тип події, id сесії, агент, сайт і (для діагностики)
+ * CSS-селектор ознаки, що спрацювала. Service worker також опитує вкладку кожні 30 с
+ * (aio-probe) — це працює й у фонових вкладках, де Chrome троттлить таймери.
  */
 (function () {
   const START_DELAY = 300;    // мс: ознака генерації має протриматися, щоб рахуватися стартом
@@ -61,8 +63,8 @@
     if (debug && r.rule !== lastRule) console.debug('[AI Office] ознака генерації:', r.rule || 'немає');
     lastRule = r.rule;
     const change = deb.feed(r.busy, Date.now());
-    if (change === 'start') send('task_start', { detail: 'генерує відповідь' });
-    else if (change === 'end') send('task_end', { detail: 'відповідь готова' });
+    if (change === 'start') send('task_start', { detail: 'генерує відповідь', rule: r.rule });
+    else if (change === 'end') send('task_end', { detail: 'відповідь готова', rule: null });
     // якщо стан ще «в дорозі» — перевіримо ще раз після затримки
     if (r.busy !== deb.busy) schedule(r.busy ? START_DELAY + 50 : END_DELAY + 50);
   }
@@ -74,7 +76,18 @@
     attributeFilter: ['aria-label', 'data-testid', 'data-is-streaming', 'class', 'disabled', 'fonticon'],
   });
   const poll = setInterval(evaluate, CHECK_MS);
-  const hb = setInterval(() => send('heartbeat', { busy: deb.busy }), HEARTBEAT_MS);
+  const hb = setInterval(() => send('heartbeat', { busy: deb.busy, rule: lastRule }), HEARTBEAT_MS);
+
+  // Опитування від service worker: синхронна перевірка сторінки (не залежить від троттлінгу таймерів)
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (dead || !msg || msg.kind !== 'aio-probe' || sender.id !== chrome.runtime.id) return;
+    const r = A.detect(adapter, document);
+    lastRule = r.rule;
+    const change = deb.feed(r.busy, Date.now());
+    if (change === 'start') send('task_start', { detail: 'генерує відповідь', rule: r.rule });
+    else if (change === 'end') send('task_end', { detail: 'відповідь готова', rule: null });
+    sendResponse({ session_id: sessionId, busy: deb.busy, rule: r.rule });
+  });
 
   function stop() { mo.disconnect(); clearInterval(poll); clearInterval(hb); clearTimeout(timer); }
 

@@ -11,8 +11,13 @@
  *   PostToolUse         -> tool_end
  *   PostToolUseFailure  -> tool_end; при is_interrupt -> task_cancel (Esc)
  *   PermissionRequest   -> waiting             (чекає дозволу користувача)
- *   Notification        -> permission_prompt: waiting; idle_prompt: task_end
- *   Stop                -> task_end
+ *   Notification        -> permission_prompt / elicitation_dialog: waiting;
+ *                          idle_prompt: idle (Claude ~60 с чекає на користувача, фонових агентів немає)
+ *   SubagentStart/Stop  -> subagent_start / subagent_end (фонові й звичайні субагенти)
+ *   Stop                -> task_end (+ кількість фонових задач, якщо відома)
+ *
+ * Esc під час генерації hooks НЕ викликає (див. документацію Stop) — це виявляє
+ * трекер за структурною ознакою в транскрипті (activity.transcript_interrupted).
  *   StopFailure         -> error               (лише код помилки, напр. rate_limit)
  *   SessionEnd          -> session_end
  *
@@ -42,10 +47,16 @@ function mapEvent(inp) {
     case 'PermissionRequest': return { event: 'waiting', detail: tool ? `дозвіл: ${tool}` : 'чекає дозволу' };
     case 'Notification':
       if (inp.notification_type === 'permission_prompt') return { event: 'waiting', detail: 'чекає дозволу' };
-      if (inp.notification_type === 'idle_prompt') return { event: 'task_end', detail: 'чекає на користувача' };
+      if (inp.notification_type === 'idle_prompt') return { event: 'idle', detail: 'чекає на користувача' };
       if (inp.notification_type === 'elicitation_dialog') return { event: 'waiting', detail: 'чекає відповіді' };
       return null;
-    case 'Stop': return { event: 'task_end', detail: 'завершено' };
+    case 'Stop': {
+      const ev = { event: 'task_end', detail: 'завершено' };
+      if (Array.isArray(inp.background_tasks)) ev.background = inp.background_tasks.length;
+      return ev;
+    }
+    case 'SubagentStart': return { event: 'subagent_start', tool: label(inp.agent_type) || 'субагент', tool_id: safeId(inp.agent_id) };
+    case 'SubagentStop': return { event: 'subagent_end', tool: label(inp.agent_type), tool_id: safeId(inp.agent_id) };
     case 'StopFailure': return { event: 'error', detail: label(inp.error) || 'помилка API' };
     case 'SessionEnd': return { event: 'session_end', detail: label(inp.reason) };
     default: return null;

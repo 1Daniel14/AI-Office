@@ -23,12 +23,14 @@ const plan = [
   { event: 'Notification', hook: bg },
   { event: 'Stop', hook: bg },
   { event: 'StopFailure', hook: bg },
+  { event: 'SubagentStart', matcher: '*', hook: bg },
+  { event: 'SubagentStop', matcher: '*', hook: bg },
   { event: 'SessionEnd', hook: { type: 'command', command: cmd, timeout: 5 } },
 ];
 
 if (require.main === module) {
   run({
-    title: 'AI OFFICE v2.1 — hooks для Claude Code',
+    title: 'AI OFFICE v2.1.1 — hooks для Claude Code',
     defaultSettings: path.join(os.homedir(), '.claude', 'settings.json'),
     plan,
   });

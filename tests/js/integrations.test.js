@@ -28,7 +28,7 @@ test('Claude hook: відображення подій і відсутність
   assert.ok(!JSON.stringify(m({ hook_event_name: 'Stop', last_assistant_message: 'SECRET' })).includes('SECRET'));
   assert.deepEqual(m({ hook_event_name: 'StopFailure', error: 'rate_limit' }), { event: 'error', detail: 'rate_limit' });
   assert.equal(m({ hook_event_name: 'Notification', notification_type: 'permission_prompt' }).event, 'waiting');
-  assert.equal(m({ hook_event_name: 'Notification', notification_type: 'idle_prompt' }).event, 'task_end');
+  assert.equal(m({ hook_event_name: 'Notification', notification_type: 'idle_prompt' }).event, 'idle');   // v2.1.1
   assert.equal(m({ hook_event_name: 'Notification', notification_type: 'auth_success' }), null);
   assert.equal(m({ hook_event_name: 'SessionEnd', reason: 'prompt_input_exit' }).event, 'session_end');
   assert.equal(m({ hook_event_name: 'PermissionRequest', tool_name: 'Bash' }).event, 'waiting');
@@ -146,7 +146,7 @@ test('дебаунс розширення: короткі мерехтіння �
 test('manifest розширення: MV3, лише потрібні дозволи', () => {
   const m = JSON.parse(fs.readFileSync(path.join(ROOT, 'integrations/browser-extension/manifest.json'), 'utf8'));
   assert.equal(m.manifest_version, 3);
-  assert.deepEqual(m.permissions, ['storage']);
+  assert.deepEqual(m.permissions, ['storage', 'alarms']);   // v2.1.1: alarms — опитування фонових вкладок
   assert.ok(!m.permissions.includes('cookies') && !m.permissions.includes('tabs'));
   assert.ok(m.host_permissions.every(h => h.startsWith('http://127.0.0.1') || h.startsWith('http://localhost')));
 });

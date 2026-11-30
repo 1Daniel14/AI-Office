@@ -1,65 +1,77 @@
-# Інтеграція Claude Code → AI Office (v2.1)
+# Інтеграція Claude Code → AI Office (v2.1.1)
 
 Точний трекінг Claude Code через офіційні [hooks](https://code.claude.com/docs/en/hooks).
 Персонаж CLAUDE сидить за комп'ютером **увесь час, поки виконується запит**, а не
-10 секунд після останньої зміни файлу.
+10 секунд після останньої зміни файлу. Працює однаково в терміналі та в розширенні
+VS Code: за документацією hooks спрацьовують «wherever it runs: terminal, IDE extensions…»,
+а налаштування з `%USERPROFILE%\.claude\settings.json` діють для всіх проєктів.
 
-## Що потрібно
+## Встановлення (рекомендовано)
 
-- Node.js 18+ у `PATH` (`node --version`).
-- Запущений AI Office (`start.bat` або `AI-Office.exe`) — хоча б один раз,
-  щоб створився токен `%LOCALAPPDATA%\AI-Office\api_token`.
+Запустіть **`setup_integrations.bat`** у корені AI Office → пункт **2**.
+Майстер перевірить Node.js і Claude Code, покаже заплановані зміни, попросить підтвердження
+і створить резервну копію `settings.json`. Повторний запуск нічого не дублює; якщо папку
+AI Office перемістили — оновить шлях. Пункт **5** прибирає лише записи AI Office.
 
-## Встановлення
-
+Вручну (те саме без меню):
 ```bat
 cd integrations\claude
-node install.js            :: 1) ПОКАЗУЄ, що буде додано в %USERPROFILE%\.claude\settings.json
-node install.js --apply    :: 2) записує (спершу робить резервну копію settings.json)
+node install.js            :: ПОКАЗУЄ зміни, нічого не записує
+node install.js --apply    :: записує (з резервною копією)
+node install.js --uninstall [--apply]
 ```
 
-- Наявні налаштування та ваші власні hooks не змінюються; повторний запуск нічого не дублює.
-- Лише для одного проєкту: `node install.js --settings D:\project\.claude\settings.local.json --apply`.
-- Вручну: `node install.js --print` виводить блок `"hooks"` для копіювання.
-- Видалення: `node install.js --uninstall` (перегляд) → `node install.js --uninstall --apply`.
+Після встановлення **перезапустіть Claude Code** (термінал / вікно VS Code).
+У нових папках інтерактивний Claude Code вмикає hooks лише після підтвердження довіри до папки (trust dialog).
 
-Після встановлення **перезапустіть сесії Claude Code** (hooks читаються на старті).
-Перевірити: у Claude Code команда `/hooks` показує записи з `ai_office_hook.js`.
-
-## Які події використовуються
+## Події
 
 | Hook Claude Code      | Подія AI Office | Примітка |
 |-----------------------|-----------------|----------|
-| `SessionStart`        | `session_start` | реєструє сесію |
-| `UserPromptSubmit`    | `task_start`    | текст промпту **не** надсилається |
-| `PreToolUse`          | `tool_start`    | лише назва інструмента та `tool_use_id` |
-| `PostToolUse`         | `tool_end`      | |
-| `PostToolUseFailure`  | `tool_end` / `task_cancel` | `is_interrupt: true` → перервано (Esc) |
-| `PermissionRequest`, `Notification(permission_prompt)` | `waiting` | чекає дозволу |
-| `Notification(idle_prompt)` | `task_end` | Claude чекає на вас (страховка після Esc) |
-| `Stop`                | `task_end`      | |
+| `SessionStart`        | `session_start` | |
+| `UserPromptSubmit`    | `task_start`    | текст промпту **не** надсилається; таймер завдання з нуля |
+| `PreToolUse` / `PostToolUse` | `tool_start` / `tool_end` | лише назва інструмента та `tool_use_id` |
+| `PostToolUseFailure`  | `tool_end` / `task_cancel` | `is_interrupt: true` → перервано |
+| `PermissionRequest`, `Notification(permission_prompt)` | `waiting` | «Чекає дозволу» |
+| `Notification(idle_prompt)` | `idle` | Claude ~60 с чекає на вас; фонових агентів немає |
+| `SubagentStart` / `SubagentStop` | `subagent_start` / `subagent_end` | фонові агенти тримають персонажа за столом |
+| `Stop`                | `task_end`      | + кількість фонових задач |
 | `StopFailure`         | `error`         | лише код (`rate_limit`, `server_error`…) |
-| `SessionEnd`          | `session_end`   | синхронний hook (async може не встигнути) |
+| `SessionEnd`          | `session_end`   | синхронний hook |
 
-Усі hooks, крім `SessionEnd`, запускаються з `"async": true` — вони не сповільнюють Claude Code.
-Скрипт нічого не пише у stdout і завжди повертає код 0; якщо AI Office не запущено, подія тихо губиться.
+## Перевірено в реальному Claude Code 2.1.332 (режим постійної сесії `stream-json`)
 
-## Надійність
+| Сценарій | Результат |
+|----------|-----------|
+| Довгий інструмент (45 с) | «Інструменти» весь час, таймер іде |
+| Завершення відповіді без закриття сесії | `Stop` → «Відпочиває», сесія лишається (0/1) |
+| Новий запит після попереднього | новий таймер із нуля |
+| **Esc під час генерації** | hooks **не** приходять (так і в документації) → трекер бачить службовий маркер переривання в транскрипті → «Відпочиває» за ~2 с |
+| **Esc під час довгого інструмента** | ні `PostToolUse`, ні `PostToolUseFailure` не приходять → так само за ~2 с через транскрипт |
+| Очікування дозволу | `PreToolUse` → `PermissionRequest` → «Чекає дозволу» → `PostToolUse` |
+| Дві сесії одночасно | 2/2 → 1/2 → 0/2 |
+| Аварійне завершення (`taskkill /F`) посеред інструмента | «Помилка» за ~2 с, «Відпочиває» через 20 с; інтеграція — «Немає зв'язку» |
 
-- **Кілька сесій**: кожна сесія Claude Code має свій `session_id`; агент працює, доки працює хоча б одна.
-- **Аварійне завершення**: трекер знаходить процес `claude.exe` серед предків hook-процесу й
-  стежить за його PID. Помер процес → сесія закривається, персонаж показує «Помилка» ~20 с і йде відпочивати.
-- **Переривання (Esc)**: Claude Code не викликає `Stop` при перериванні. Його ловлять
-  `PostToolUseFailure(is_interrupt)` (якщо перервано інструмент), `idle_prompt` (~60 с бездіяльності)
-  або наступний запит. Інакше активне завдання без жодних подій і без змін транскрипту
-  вважається завершеним через 20 хв (`TASK_STALE` у `activity.py`).
-- Резервне відстеження файлів `~/.claude` залишилося, але **ігнорується**, поки є жива hook-сесія
-  (і ще 2 хв після неї).
+Не перевірено вручну у вікні VS Code (див. QUICKSTART.md → «Що перевірити самостійно»).
+
+## Як визначається завершення
+
+1. `Stop` / `StopFailure` / `SessionEnd` — основний шлях.
+2. **Esc**: трекер читає лише **хвіст** файлу транскрипту в пам'ять і перевіряє, чи останній запис розмови —
+   службовий маркер Claude Code `[Request interrupted by user…]`. Повертається лише так/ні; текст розмови
+   не зберігається й не передається. Перевірка відбувається тільки коли транскрипт змінився після
+   останньої hook-події.
+3. **Аварія**: PID процесу `claude.exe` (знайдений серед предків hook-процесу) перевіряється кожні 2 с.
+4. Запобіжник: активне завдання без подій і без змін транскрипту понад 20 хв вважається завершеним.
+   Відкритий інструмент при живому процесі не обривається ніколи (довгі збірки), субагенти — після 15 хв без подій.
+5. Відомо: після надання дозволу стан «Чекає дозволу» триває до завершення інструмента —
+   Claude Code не має події «дозвіл надано».
 
 ## Діагностика
 
-```bat
-set AI_OFFICE_HOOK_DEBUG=1
-```
-— скрипт пише короткий журнал у `%LOCALAPPDATA%\AI-Office\hooks-debug.log`.
-Інші змінні: `AI_OFFICE_URL` (типово `http://127.0.0.1:8765`), `AI_OFFICE_TOKEN`, `AI_OFFICE_DATA_DIR`.
+- У панелі AI Office → розділ «Інтеграції»: «Не підключено» / «Налаштовано, очікування першої події» /
+  «Підключено» / «Немає зв'язку» / «Помилка» і час останньої події.
+- `setup_integrations.bat` → 1 — повна перевірка.
+- `set AI_OFFICE_HOOK_DEBUG=1` — журнал hook-скрипта в `%LOCALAPPDATA%\AI-Office\hooks-debug.log`.
+- Змінні: `AI_OFFICE_URL`, `AI_OFFICE_TOKEN`, `AI_OFFICE_DATA_DIR`. Якщо порт 8765 зайнятий, трекер
+  обирає інший і записує його в `%LOCALAPPDATA%\AI-Office\server.json` — hook знайде його сам.

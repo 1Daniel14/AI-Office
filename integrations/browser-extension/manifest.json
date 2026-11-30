@@ -2,10 +2,13 @@
   "manifest_version": 3,
   "name": "AI Office Activity Tracker",
   "short_name": "AI Office",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Локально повідомляє AI Office, коли ChatGPT / Gemini / Claude генерують відповідь. Лише технічні метадані, без тексту розмов.",
-  "minimum_chrome_version": "110",
-  "permissions": ["storage"],
+  "minimum_chrome_version": "120",
+  "permissions": [
+    "storage",
+    "alarms"
+  ],
   "host_permissions": [
     "http://127.0.0.1/*",
     "http://localhost/*"
@@ -21,7 +24,10 @@
         "https://gemini.google.com/*",
         "https://claude.ai/*"
       ],
-      "js": ["adapters.js", "content.js"],
+      "js": [
+        "adapters.js",
+        "content.js"
+      ],
       "run_at": "document_idle",
       "all_frames": false
     }

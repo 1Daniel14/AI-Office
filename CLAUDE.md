@@ -12,7 +12,9 @@
   токен API, запуск вікна Edge/Chrome `--app`. `--headless` = фоновий трекер без вікна.
 - `game.js` + `index.html` — рендер офісу й панель. Читає лише `GET /api/status`.
   Ігровий стан робота (`atDesk`, `tasks`, `mode()`) відокремлений від реального стану ШІ (`robot.ai`).
-- `integrations/` — hooks Claude Code / Gemini CLI, браузерне розширення MV3 (див. `integrations/README.md`).
+- `integrations/` — hooks Claude Code / Gemini CLI, браузерне розширення MV3 (див. `integrations/README.md`),
+  майстер `integrations/setup.js` (меню — `setup_integrations.bat`).
+- Стан у `%LOCALAPPDATA%/AI-Office/`: `api_token`, `server.json` (фактичний порт), `sessions.json`, `integrations.json`.
 - Збірка EXE: `build_exe.bat` / `AI-Office.spec` (PyInstaller). Нові файли, потрібні EXE, додавати туди.
 
 ## Правила
@@ -30,14 +32,19 @@
 - Не переписувати `game.js` / `tracker.py` повністю без технічної необхідності — точкові зміни.
 - Глобальні конфіги користувача (`~/.claude/settings.json`, `~/.gemini/settings.json`) змінювати лише через
   інсталятори з попереднім переглядом і резервною копією.
-- Не заявляти, що інтеграція працює в реальному середовищі, якщо це не перевірено.
+- Не заявляти, що інтеграція працює в реальному середовищі, якщо це не перевірено. DOM-ознаки сайтів —
+  завжди «Приблизний» (estimated), доки не перевірені.
+- Транскрипт Claude Code читається лише для структурної ознаки переривання (Esc); текст не зберігається.
+- Тести, що запускають процеси/браузер, мають завершувати лише власні процеси (за унікальною тимчасовою
+  папкою), ніколи не `taskkill /IM msedge.exe` тощо.
 - Кожну зміну версії фіксувати в `CHANGELOG.md`; версія — у `tracker.py`, `game.js`, `index.html`,
   `integrations/browser-extension/manifest.json`.
 
 ## Тести
 
 ```bat
-run_tests.bat
+run_tests.bat        :: Python + JS
+run_tests.bat e2e    :: + розширення у справжньому Edge/Chrome (локальна заглушка сайтів)
 ```
 або вручну:
 ```bat
@@ -51,3 +58,4 @@ JS-тести: `tests/js/` — hooks, інсталятор, розширення
 
 - `start.bat` — трекер + вікно симулятора; `start.bat --headless` — лише фоновий трекер.
 - `build_exe.bat` → `dist/AI-Office.exe`.
+- `setup_integrations.bat` — підключення Claude Code / Gemini CLI / розширення.

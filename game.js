@@ -1,6 +1,6 @@
 'use strict';
 /* ==========================================================================
-   AI OFFICE v2.1 — піксельний симулятор офісу з ШІ-агентами
+   AI OFFICE v2.1.1 — піксельний симулятор офісу з ШІ-агентами
    Ядро сцени — 480x300 піксельних одиниць (офіс + вулиця). Світ динамічно
    розширюється під вікно (бокове крило-архів, парковка, продовження вулиці,
    трава з квітами), масштаб — цілий, без згладжування, без чорних полів.
@@ -10,7 +10,7 @@
      -> віньєтка -> чіткий текст (таблички, хмаринки) в екранній роздільності.
    ========================================================================== */
 
-const VERSION = '2.1';
+const VERSION = '2.1.1';
 const W = 480, H = 300, T = 8, GW = W / T, GH = Math.ceil(H / T);
 const API_BASE = location.protocol.startsWith('http') ? '' : 'http://127.0.0.1:8765';
 const FONT = '"Lucida Console", Consolas, "Courier New", monospace';
@@ -2084,6 +2084,23 @@ function aiView(r, nowS = Date.now() / 1000) {
 }
 function agentInfo(r) { return aiView(r).note; }
 
+// Діагностика інтеграцій: «встановлено» (є налаштування) ≠ «реально надходять події»
+const INTEG_STATES = {
+  not_connected: ['Не підключено', 'off'], configured: ['Очікує першої події', 'wait'],
+  connected: ['Підключено', 'work'], no_link: ['Немає зв\'язку', 'err'], error: ['Помилка', 'err'],
+};
+function integView(nowS = Date.now() / 1000) {
+  const list = backend.online && backend.data && backend.data.integrations;
+  if (!list) return [];
+  return ['claude', 'gemini', 'browser'].filter(k => list[k]).map(k => {
+    const v = list[k];
+    const [label, cls] = INTEG_STATES[v.state] || [v.state, ''];
+    const ago = v.last_event ? fmtAgo(nowS - backend.offset - v.last_event) : 'подій ще не було';
+    const showHint = v.state === 'not_connected' || v.state === 'configured' || v.state === 'no_link' || v.state === 'error';
+    return { key: k, state: v.state, name: v.label, label, cls, ago, note: v.note || '', hint: showHint ? v.hint : '' };
+  });
+}
+
 // ==========================================================================
 //   ПАНЕЛЬ КЕРУВАННЯ
 // ==========================================================================
@@ -2160,6 +2177,16 @@ function refreshPanel() {
     fb.disabled = cd !== null;
     fb.textContent = cd === null ? '🚐 Звільнити' : cd === -2 ? '🚐 У черзі' : cd === -1 ? '🚐 Везуть...' : `🚐 Повернеться ${cd}с`;
     if (rm) rm.disabled = cd !== null;
+  }
+  const ib = $('#integ');
+  if (ib) {
+    const rows = integView(nowS);
+    const html = !rows.length
+      ? `<div class="integ-off">${backend.online ? 'немає даних' : 'трекер офлайн — стан інтеграцій невідомий'}</div>`
+      : rows.map(v => `<div class="integ" title="${esc(v.note)}"><b>${esc(v.name)}</b>
+      <span class="ai-st ${v.cls}">${esc(v.label)}</span><span class="integ-ago">${esc(v.ago)}</span>
+      ${v.hint ? `<div class="integ-hint">${v.cls === 'err' ? esc(v.note) + ' · ' : ''}${esc(v.hint)}</div>` : ''}</div>`).join('');
+    if (ib.dataset.html !== html) { ib.innerHTML = html; ib.dataset.html = html; }   // без зайвих перемальовувань
   }
   for (const b of document.querySelectorAll('#season .btn')) b.classList.toggle('on', b.dataset.v === settings.season);
   for (const b of document.querySelectorAll('#weather .btn')) b.classList.toggle('on', b.dataset.v === settings.weather);

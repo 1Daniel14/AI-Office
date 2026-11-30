@@ -1,4 +1,4 @@
-# Інтеграція Gemini CLI → AI Office (v2.1)
+# Інтеграція Gemini CLI → AI Office (v2.1.1)
 
 Точний трекінг Gemini CLI через [hooks](https://geminicli.com/docs/hooks/reference/).
 
@@ -13,6 +13,9 @@
 - Hooks мають бути ввімкнені: `hooksConfig.enabled` (типово `true`).
 
 ## Встановлення
+
+Рекомендовано: **`setup_integrations.bat`** → пункт **3** (перевірка, перегляд змін, підтвердження, резервна копія).
+Відключення — пункт **6**. Вручну:
 
 ```bat
 cd integrations\gemini
