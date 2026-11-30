@@ -8,13 +8,16 @@
 
 - `activity.py` — модель активності (сесії, стани, точні/приблизні джерела, живучість). Без HTTP і рендерингу,
   час інжектується → легко тестувати.
+- `stats.py` — історія активності в SQLite (`stats.db`) і агрегати для `GET /api/stats` (сьогодні / 7 днів /
+  весь час). Отримує переходи від `ActivityModel.observer`; живі завдання — у пам'яті, незакриті після аварії —
+  закриваються за останньою подією. Лише метадані часу й кількості.
 - `tracker.py` — HTTP-сервер (лише 127.0.0.1), резервні джерела (файли `~/.claude`, Enter/клік у вікнах),
   токен API, запуск вікна Edge/Chrome `--app`. `--headless` = фоновий трекер без вікна.
-- `game.js` + `index.html` — рендер офісу й панель. Читає лише `GET /api/status`.
+- `game.js` + `index.html` — рендер офісу й панель. Читає `GET /api/status`, а вікно «Статистика» — `GET /api/stats` (лише поки відкрите).
   Ігровий стан робота (`atDesk`, `tasks`, `mode()`) відокремлений від реального стану ШІ (`robot.ai`).
 - `integrations/` — hooks Claude Code / Gemini CLI, браузерне розширення MV3 (див. `integrations/README.md`),
   майстер `integrations/setup.js` (меню — `setup_integrations.bat`).
-- Стан у `%LOCALAPPDATA%/AI-Office/`: `api_token`, `server.json` (фактичний порт), `sessions.json`, `integrations.json`.
+- Стан у `%LOCALAPPDATA%/AI-Office/`: `api_token`, `server.json` (фактичний порт), `sessions.json`, `integrations.json`, `stats.db`.
 - Збірка EXE: `build_exe.bat` / `AI-Office.spec` (PyInstaller). Нові файли, потрібні EXE, додавати туди.
 
 ## Правила
@@ -26,7 +29,7 @@
 - Не зчитувати й не зберігати приватні дані: тексти промптів/відповідей, вміст інструментів, cookies, токени сайтів.
   Лише технічні метадані (тип події, id сесії, назва інструмента).
 - Сервер — тільки `127.0.0.1`; endpoint-и, що змінюють стан, захищені (токен / перевірка Origin і Host).
-- Зберігати сумісність API: `/api/status` (поле `working`), `/api/health`, `/api/activity`, `/api/heartbeat`, `/api/bye`.
+- Зберігати сумісність API: `/api/status` (поле `working`), `/api/health`, `/api/activity`, `/api/heartbeat`, `/api/bye`, `/api/stats`.
 - Не змінювати без окремого запиту: зовнішність роботів, планування офісу, меблі, кота, діалоги, анімації,
   погоду, сценку «Звільнити» (ТЦК). Без платних API нейромереж. Не погіршувати продуктивність.
 - Не переписувати `game.js` / `tracker.py` повністю без технічної необхідності — точкові зміни.
@@ -51,7 +54,8 @@ run_tests.bat e2e    :: + розширення у справжньому Edge/Ch
 uv run --no-project --python 3.12 --with-requirements requirements.txt python -m unittest discover -s tests -v
 node --test tests/js/
 ```
-Python-тести: `tests/test_activity.py` (логіка, фіктивний годинник), `tests/test_api.py` (справжній HTTP-сервер).
+Python-тести: `tests/test_activity.py` (логіка, фіктивний годинник), `tests/test_api.py` (справжній HTTP-сервер),
+`tests/test_stats.py` (історія/агрегати/відновлення, фіктивний годинник), `tests/test_stats_api.py` (`/api/stats`).
 JS-тести: `tests/js/` — hooks, інсталятор, розширення, поведінка роботів (game.js у Node VM із заглушками canvas).
 
 ## Запуск

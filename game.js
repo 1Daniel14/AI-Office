@@ -1,6 +1,6 @@
 'use strict';
 /* ==========================================================================
-   AI OFFICE v2.1.1 — піксельний симулятор офісу з ШІ-агентами
+   AI OFFICE v2.2 — піксельний симулятор офісу з ШІ-агентами
    Ядро сцени — 480x300 піксельних одиниць (офіс + вулиця). Світ динамічно
    розширюється під вікно (бокове крило-архів, парковка, продовження вулиці,
    трава з квітами), масштаб — цілий, без згладжування, без чорних полів.
@@ -10,7 +10,7 @@
      -> віньєтка -> чіткий текст (таблички, хмаринки) в екранній роздільності.
    ========================================================================== */
 
-const VERSION = '2.1.1';
+const VERSION = '2.2';
 const W = 480, H = 300, T = 8, GW = W / T, GH = Math.ceil(H / T);
 const API_BASE = location.protocol.startsWith('http') ? '' : 'http://127.0.0.1:8765';
 const FONT = '"Lucida Console", Consolas, "Courier New", monospace';
@@ -2212,6 +2212,150 @@ $('#addAgent').onclick = () => {
   buildAgentRows();
 };
 $('#newName').addEventListener('keydown', e => { if (e.key === 'Enter') $('#addAgent').click(); });
+
+// ==========================================================================
+//   СТАТИСТИКА (v2.2) — вікно «Журнал офісу» за даними GET /api/stats
+// ==========================================================================
+// Дані опитуються лише поки вікно відкрите (кожні 2 с); між опитуваннями час
+// агентів, що працюють зараз, домальовується локально — секунди йдуть рівно.
+const STATS_POLL = 2000;
+const STATS_PERIODS = { today: 'Сьогодні', week: 'За 7 днів', all_time: 'За весь час' };
+const statsUI = { open: false, period: 'today', data: null, fetchedAt: 0, error: '', poll: 0, tick: 0 };
+const pctText = v => (v == null ? '—' : (Math.round(v * 10) / 10) + '%');
+function agentColor(key) { const r = robots.find(o => o.key === key); return r ? r.color : '#9a7a5a'; }
+// Чиста функція (тестується): дані періоду -> картки з відносною шкалою, office-блок
+function statsView(data, period, extraSec = 0, robotKeys = []) {
+  const p = data && data.periods && data.periods[period];
+  if (!p) return null;
+  const agents = Object.values(p.agents).map(a => Object.assign({}, a));
+  for (const k of robotKeys) {
+    if (!agents.some(a => a.agent === k)) {
+      agents.push({ agent: k, label: k, work_seconds: 0, tasks_completed: 0, tasks_cancelled: 0, tasks_error: 0,
+        tool_count: 0, avg_task_seconds: 0, peak_hour_label: '—', accuracy_pct: null, active_now: false });
+    }
+  }
+  let live = 0;
+  for (const a of agents) {
+    if (a.active_now && extraSec > 0) { a.work_seconds += extraSec; live++; }
+    a.work_hms = fmtHMS(a.work_seconds);
+  }
+  agents.sort((x, y) => y.work_seconds - x.work_seconds || (x.label < y.label ? -1 : 1));
+  const max = Math.max(1, ...agents.map(a => a.work_seconds));
+  for (const a of agents) a.pct = a.work_seconds > 0 ? Math.max(2, Math.round(100 * a.work_seconds / max)) : 0;
+  const office = Object.assign({}, p.office);
+  office.total_seconds += extraSec * live;
+  office.total_hms = fmtHMS(office.total_seconds);
+  return { label: p.label, agents, office };
+}
+const CSV_COLS = ['period', 'agent', 'label', 'work_seconds', 'work_hms', 'tasks_completed', 'tasks_cancelled', 'tasks_error',
+  'tool_count', 'avg_task_seconds', 'avg_task_hms', 'peak_hour', 'accuracy_pct', 'active_now'];
+function csvCell(v) {
+  const s = v == null ? '' : String(v);
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+function statsToCSV(data) {
+  const lines = [CSV_COLS.join(',')];
+  for (const period of Object.keys(STATS_PERIODS)) {
+    const p = data && data.periods && data.periods[period];
+    if (!p) continue;
+    for (const a of Object.values(p.agents)) lines.push(CSV_COLS.map(c => csvCell(c === 'period' ? period : a[c])).join(','));
+    const o = p.office;
+    lines.push(CSV_COLS.map(c => csvCell({
+      period, agent: 'OFFICE', label: 'Офіс (усі ШІ)', work_seconds: o.total_seconds, work_hms: o.total_hms,
+      tasks_completed: o.tasks_completed, tool_count: o.tool_count, peak_hour: o.peak_hour,
+      active_now: o.active_agents > 0,
+    }[c])).join(','));
+  }
+  return lines.join('\r\n') + '\r\n';
+}
+function downloadText(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement('a');
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+function statsStamp() {
+  const d = new Date();
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}_${pad2(d.getHours())}${pad2(d.getMinutes())}`;
+}
+async function loadStats() {
+  try {
+    const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 3000);
+    const res = await fetch(API_BASE + '/api/stats', { cache: 'no-store', signal: ctl.signal });
+    clearTimeout(to);
+    const j = await res.json();
+    if (!res.ok || !j.ok) throw new Error(j.error || 'HTTP ' + res.status);
+    statsUI.data = j; statsUI.fetchedAt = Date.now() / 1000; statsUI.error = '';
+  } catch (e) {
+    statsUI.error = backend.online ? 'не вдалося отримати статистику: ' + (e && e.message || e) : 'трекер офлайн — статистика недоступна';
+  }
+  renderStats();
+}
+// без зайвих перемальовувань: підказки й анімація барів не «блимають» щосекунди
+function setHTML(el, html) { if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; } }
+function statCell(icon, label, value, title = '') {
+  return `<div class="sm-cell" title="${esc(title)}"><span>${icon} ${esc(label)}</span><b>${esc(value)}</b></div>`;
+}
+function renderStats() {
+  if (!statsUI.open) return;
+  for (const b of document.querySelectorAll('#statsPeriod .btn')) b.classList.toggle('on', b.dataset.p === statsUI.period);
+  const extra = statsUI.fetchedAt ? Math.max(0, Math.min(STATS_POLL / 1000 * 3, Date.now() / 1000 - statsUI.fetchedAt)) : 0;
+  const v = statsView(statsUI.data, statsUI.period, extra, robots.map(r => r.key));
+  const note = $('#statsNote');
+  note.textContent = statsUI.error || (v ? `${v.label} · оновлюється наживо` : 'завантаження…');
+  note.className = statsUI.error ? 'err' : '';
+  $('#statsJson').disabled = $('#statsCsv').disabled = !statsUI.data;
+  if (!v) { setHTML($('#statsOffice'), ''); setHTML($('#statsAgents'), ''); return; }
+  const o = v.office;
+  const maxH = Math.max(1, ...(o.hourly || [0]));
+  const bars = (o.hourly || []).map((s, h) => `<i style="height:${s > 0 ? Math.max(8, Math.round(100 * s / maxH)) : 0}%"
+    class="${h === o.peak_hour ? 'pk' : ''}" title="${pad2(h)}:00 — ${fmtHMS(s)}"></i>`).join('');
+  setHTML($('#statsOffice'), `<div class="sm-office">
+    <div class="sm-otitle">🏠 Офіс загалом</div>
+    <div class="sm-grid">
+      ${statCell('⏱', 'Сумарний час усіх ШІ', o.total_hms, 'Сума часу роботи кожного агента')}
+      ${statCell('🏆', 'Найактивніший', o.most_active_agent ? o.most_active_label : '—')}
+      ${statCell('☀', 'Пікова година', o.peak_hour_label)}
+      ${statCell('✔', 'Завдань / інструментів', `${o.tasks_completed} / ${o.tool_count}`)}
+    </div>
+    <div class="sm-hours" title="Активність за годинами доби">${bars}</div>
+    <div class="sm-hlabels"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+  </div>`);
+  setHTML($('#statsAgents'), v.agents.map(a => `<div class="sm-card">
+    <div class="sm-crow"><span class="dot" style="--c:${esc(agentColor(a.agent))};--g:${esc(agentColor(a.agent))}"></span>
+      <b>${esc(a.label)}</b>${a.active_now ? '<span class="ai-st work">● працює зараз</span>' : ''}
+      <span class="sm-time">${esc(a.work_hms)}</span></div>
+    <div class="sm-bar" title="${a.pct}% від найактивнішого агента"><i style="width:${a.pct}%;--c:${esc(agentColor(a.agent))}"></i></div>
+    <div class="sm-grid">
+      ${statCell('✔', 'Завдань', a.tasks_completed, `перервано: ${a.tasks_cancelled || 0}, з помилкою: ${a.tasks_error || 0}`)}
+      ${statCell('🔧', 'Інструментів', a.tool_count)}
+      ${statCell('⌛', 'Середнє', fmtHMS(a.avg_task_seconds), 'Середня тривалість завершеного завдання')}
+      ${statCell('☀', 'Пікова година', a.peak_hour_label)}
+      ${statCell('🎯', 'Точний трекінг', pctText(a.accuracy_pct), 'Частка часу з точних джерел (hooks / API подій)')}
+    </div></div>`).join(''));
+}
+function openStats() {
+  statsUI.open = true;
+  $('#statsModal').classList.remove('hidden');
+  renderStats(); loadStats();
+  clearInterval(statsUI.poll); clearInterval(statsUI.tick);
+  statsUI.poll = setInterval(loadStats, STATS_POLL);
+  statsUI.tick = setInterval(renderStats, 1000);
+}
+function closeStats() {
+  statsUI.open = false;
+  $('#statsModal').classList.add('hidden');
+  clearInterval(statsUI.poll); clearInterval(statsUI.tick);
+}
+$('#statsBtn').onclick = openStats;
+$('#statsClose').onclick = closeStats;
+$('#statsModal').onclick = e => { if (e.target === $('#statsModal')) closeStats(); };
+for (const b of document.querySelectorAll('#statsPeriod .btn')) b.onclick = () => { statsUI.period = b.dataset.p; renderStats(); };
+$('#statsJson').onclick = () => statsUI.data && downloadText(`ai-office-stats_${statsStamp()}.json`,
+  JSON.stringify(statsUI.data, null, 2), 'application/json');
+$('#statsCsv').onclick = () => statsUI.data && downloadText(`ai-office-stats_${statsStamp()}.csv`,
+  '﻿' + statsToCSV(statsUI.data), 'text/csv;charset=utf-8');
+window.addEventListener('keydown', e => { if (e.key === 'Escape' && statsUI.open) closeStats(); });
 
 // Heartbeat: трекер (AI-Office.exe) живе, доки відкрите це вікно.
 // Кожні 3 с — пінг; при закритті вікна — сигнал «bye», і процес сам вимикається.

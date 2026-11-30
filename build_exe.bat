@@ -17,7 +17,7 @@ if /i "%~1"=="console" set "MODE=--console"
 uv run --no-project --python 3.12 --with-requirements requirements.txt --with pyinstaller ^
   pyinstaller --noconfirm --clean --onefile %MODE% --name AI-Office ^
   --add-data "index.html;." --add-data "game.js;." ^
-  --hidden-import activity --hidden-import pynput.keyboard._win32 --hidden-import pynput.mouse._win32 ^
+  --hidden-import activity --hidden-import stats --hidden-import sqlite3 --hidden-import pynput.keyboard._win32 --hidden-import pynput.mouse._win32 ^
   --exclude-module tkinter --exclude-module webview ^
   tracker.py
 if errorlevel 1 (

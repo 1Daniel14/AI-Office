@@ -1,7 +1,7 @@
 'use strict';
 /* Перевірка в справжньому Edge/Chrome: налаштування симулятора (localStorage у профілі вікна)
  * зберігаються після закриття та повторного відкриття, а сторінка без помилок у консолі
- * показує панель v2.1.1 із розділом «Інтеграції».
+ * показує панель v2.2 із розділом «Інтеграції».
  *   node tests/e2e/settings_persist_e2e.js <trackerUrl> <browserExe> <tmpDir>
  */
 const { spawn, execSync } = require('child_process');
@@ -47,7 +47,7 @@ const close = b => { try { execSync(`taskkill /F /T /PID ${b.br.pid}`, { stdio: 
   try {
     let s = await openPage(b);
     const v1 = val(await b.send('Runtime.evaluate', { expression: 'document.title + "|" + document.querySelectorAll("#integ .integ").length + "|" + document.querySelector("#conn").textContent' }, s));
-    check(/AI OFFICE v2\.1\.1\|3\|● трекер/.test(v1), `сторінка v2.1.1, 3 рядки «Інтеграції», трекер підключено (${v1})`);
+    check(/AI OFFICE v2\.2\|3\|● трекер/.test(v1), `сторінка v2.2, 3 рядки «Інтеграції», трекер підключено (${v1})`);
     // змінюємо налаштування так, як це робить користувач — кліками по кнопках панелі
     await b.send('Runtime.evaluate', { expression: `document.querySelector('#season [data-v="winter"]').click();
       document.querySelector('#weather [data-v="snow"]').click();

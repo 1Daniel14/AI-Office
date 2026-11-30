@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-AI OFFICE v2.1.1 — модель активності ШІ-агентів (без HTTP, без рендерингу).
+AI OFFICE v2.2 — модель активності ШІ-агентів (без HTTP, без рендерингу).
 
 Два класи джерел:
   * сесійні — явні події життєвого циклу з ідентифікатором сесії:
@@ -20,6 +20,10 @@ AI OFFICE v2.1.1 — модель активності ШІ-агентів (бе
   * Переривання (Esc) у Claude Code не має hook-події: його виявляє зонд транскрипту
     (transcript_probe) за СТРУКТУРНОЮ ознакою — останній запис розмови є службовим
     маркером переривання. Текст розмови не зберігається й нікуди не передається.
+
+Статистика (v2.2): необов'язковий спостерігач ActivityModel.observer (stats.StatsStore) отримує
+переходи «сесія зайнята ↔ вільна» (task_begin / task_end зі статусом completed/cancelled/error),
+інструменти (task_tool) і події зайнятої сесії (task_touch). Лише метадані часу й кількості.
 
 Модуль потокобезпечний: усі публічні методи ActivityModel беруть self.lock.
 Час інжектується (clock), тож логіку можна тестувати без реального очікування.
@@ -243,6 +247,7 @@ class AgentInfo:
         self.error_detail = ""
         self.available = False           # чи є хоч одне ввімкнене джерело (для OFFLINE)
         self.reported_state = IDLE       # для логування переходів
+        self.est_open = None             # v2.2: відкрита серія імпульсного джерела для статистики
 
 
 class ActivityModel:
@@ -262,6 +267,7 @@ class ActivityModel:
         # діагностика джерел: {source: {"last_ok", "lost_at", "lost_reason", "error_at", "error"}}
         self.source_stats: dict[str, dict] = {}
         self.dirty = False                # є зміни для збереження сесій на диск
+        self.observer = None              # v2.2: stats.StatsStore (історія й статистика)
         for n in ("CLAUDE", "GEMINI", "GPT"):
             self._agent(n)
 
@@ -273,6 +279,47 @@ class ActivityModel:
                 return None
             a = self.agents[name] = AgentInfo(name)
         return a
+
+    # ---------------------------------------------------- статистика v2.2 --
+    def _rec(self, method: str, *args) -> None:
+        """Викликає спостерігача статистики; його помилки не впливають на трекінг."""
+        obs = self.observer
+        if obs is None:
+            return
+        try:
+            getattr(obs, method)(*args)
+        except Exception as exc:
+            self._note(f"статистика: {exc}")
+
+    def _track(self, s: Session, was_busy: bool, ts: float, status: str = "completed",
+               restart: bool = False, restart_status: str = "completed", tool: bool = False) -> None:
+        """Фіксує для статистики перехід сесії «зайнята ↔ вільна» (і новий запит без завершення старого)."""
+        if self.observer is None:
+            return
+        if was_busy and (restart or not s.busy):
+            self._rec("task_end", s.id, ts, restart_status if restart else status)
+        if s.busy and (restart or not was_busy):
+            self._rec("task_begin", s.id, s.agent, s.source, s.confidence, ts if restart else s.started())
+        if s.busy:
+            self._rec("task_touch", s.id, ts)
+            if tool:
+                self._rec("task_tool", s.id)
+
+    def _track_estimated(self, a: "AgentInfo", e: "Estimated | None", now: float) -> None:
+        """Серії імпульсних (приблизних) джерел, коли саме вони визначають стан агента."""
+        if self.observer is None:
+            return
+        op = a.est_open
+        cur = (e.source, e.streak_start or e.last) if e is not None else None
+        if op and (cur is None or (op[1], op[2]) != cur):
+            self._rec("task_end", op[0], min(op[3] + op[4], now), "completed")
+            a.est_open = op = None
+        if cur:
+            key = f"~{e.source}:{a.name}"
+            if op is None:
+                self._rec("task_begin", key, a.name, e.source, ESTIMATED, cur[1])
+            a.est_open = (key, e.source, cur[1], e.last, e.hold)
+            self._rec("task_touch", key, e.last)
 
     def _note(self, text: str) -> None:
         self.log.append(text)
@@ -394,6 +441,8 @@ class ActivityModel:
                         raise EventError("забагато сесій")
                 s = self.sessions[sid] = Session(sid, agent, source, now)
                 self._note(f"{agent}: нова сесія {sid[:12]} ({SOURCES[source][2]})")
+            was_busy, was_task = s.busy, s.task_active and not s.implicit
+            restart, tool_added, end_status = False, False, "completed"
             if pid and (s.pid != pid):
                 s.pid, s.pid_ctime = pid, (float(pid_ctime) if pid_ctime is not None else None)
             if transcript:
@@ -420,6 +469,7 @@ class ActivityModel:
                 else:
                     # новий запит = нове завдання: таймер із нуля (навіть якщо попереднє
                     # було перерване без жодної події — напр. Esc під час генерації)
+                    restart = was_busy
                     s.task_active, s.task_started, s.implicit = True, ts, False
                     s.tools.clear()
                     s.waiting = s.thinking = False
@@ -431,6 +481,8 @@ class ActivityModel:
                     if etype == "idle" or background == 0:
                         s.subagents.clear()           # idle_prompt: фонових агентів уже немає
                     s.detail = detail or ("перервано" if etype == "task_cancel" else "завершено")
+                    if etype == "task_cancel":
+                        end_status = "cancelled"
             elif etype == "tool_start":
                 if tool_id and tool_id in s.closed_tools:
                     s.closed_tools.pop(tool_id)       # асинхронні hooks: кінець прийшов раніше за початок
@@ -439,6 +491,7 @@ class ActivityModel:
                         s.task_active, s.task_started, s.implicit = True, ts, True
                     s.tool_seq += 1
                     s.tools[tool_id or f"{tool or 'tool'}#{s.tool_seq}"] = (tool or "інструмент", ts)
+                    tool_added = True
                     s.waiting = False
                     s.detail = tool or "інструмент"
             elif etype == "tool_end":
@@ -493,6 +546,7 @@ class ActivityModel:
                 s.end_task()
                 s.subagents.clear()
                 s.ended = True
+                end_status = "cancelled"          # вихід посеред завдання
                 s.detail = detail or "сесію завершено"
                 self.sessions.pop(sid, None)
                 a.last_detail = s.detail
@@ -504,6 +558,9 @@ class ActivityModel:
                     s.error_detail = detail or "помилка"
                     a.error_at, a.error_detail = now, s.error_detail
                     s.detail = s.error_detail
+                    end_status = "error"
+            self._track(s, was_busy, ts, end_status, restart,
+                        "cancelled" if was_task else "completed", tool_added)
             return {"ok": True, "agent": agent, "session": sid, "late": late,
                     "state": s.state() if not s.ended else IDLE}
 
@@ -522,7 +579,9 @@ class ActivityModel:
         except Exception:
             hit = False
         if hit:
+            was_busy = s.busy
             s.end_task()
+            self._track(s, was_busy, mtime, "cancelled")
             s.detail = "перервано (Esc)"
             self.dirty = True
             self._note(f"{s.agent}: сесія {s.id[:12]} — завдання перервано користувачем")
@@ -549,14 +608,19 @@ class ActivityModel:
                 self._probe_interrupt(s, now, mtime)
                 idle_for = now - fresh
                 if s.subagents and idle_for > SUBAGENT_STALE:
+                    was_busy = s.busy
                     s.subagents.clear()
+                    self._track(s, was_busy, fresh, "completed")
                     self._note(f"{s.agent}: сесія {sid[:12]} — субагенти без подій, вважаються завершеними")
                 if s.task_active:
                     limit = TOOL_STALE if s.tools else TASK_STALE
                     if alive is True and s.tools:
                         limit = float("inf")     # процес живий і інструмент ще працює
                     if idle_for > limit:
+                        was_busy = s.busy
                         s.end_task()
+                        # час роботи — лише до останньої ознаки життя, не до моменту виявлення
+                        self._track(s, was_busy, fresh, "completed")
                         s.detail = "немає подій — завдання вважається завершеним"
                         self.dirty = True
                         self._note(f"{s.agent}: сесія {sid[:12]} — завдання застаріло")
@@ -568,6 +632,9 @@ class ActivityModel:
                 a = self.agents.get(s.agent)
                 if s.busy and dead_reason == "процес завершився" and a is not None:
                     a.error_at, a.error_detail = now, "аварійне завершення сесії"
+                if s.busy:
+                    crashed = dead_reason == "процес завершився"
+                    self._rec("task_end", s.id, now if crashed else s.last_event, "error" if crashed else "cancelled")
                 if dead_reason in ("процес завершився", "немає зв'язку з вкладкою"):
                     st = self._stat(s.source)
                     st["lost_at"], st["lost_reason"] = now, dead_reason
@@ -618,6 +685,8 @@ class ActivityModel:
                     for k, name, t in (d.get("subagents") or [])[:MAX_SUBAGENTS]:
                         s.subagents[str(k)] = (clean_text(name, 40), float(t))
                     self.sessions[sid] = s
+                    if s.busy:          # статистика підхоплює незакритий рядок попереднього запуску
+                        self._rec("task_begin", sid, agent, source, s.confidence, s.started())
                     a.last_exact, a.last_source = now, source
                     n += 1
                     self._note(f"{agent}: сесію {sid[:12]} відновлено після перезапуску трекера")
@@ -632,6 +701,7 @@ class ActivityModel:
         suppress = bool(sessions) or (a.last_exact and now - a.last_exact < EXACT_SUPPRESS)
 
         state, started, detail, source, conf, tool = IDLE, None, "", None, None, ""
+        est_driver = None
         last_event = max([s.last_event for s in sessions] + [a.last_exact or 0.0]) or None
         background = sum(len(s.subagents) for s in sessions)
         if active:
@@ -660,6 +730,7 @@ class ActivityModel:
                 if live:
                     e = max(live, key=lambda e: e.last)
                     state, started, detail, source, conf = WORKING, e.streak_start or e.last, e.detail, e.source, ESTIMATED
+                    est_driver = e
             if source is None:
                 # нічого не відбувається: показуємо, яким джерелом агент відстежується
                 if a.estimated:
@@ -671,6 +742,7 @@ class ActivityModel:
                      or any(e.last for e in a.estimated.values()))
         if state == IDLE and not available:
             state = OFFLINE
+        self._track_estimated(a, est_driver, now)
 
         est_last = max([e.last for e in a.estimated.values()] + [0.0])
         last_any = max(last_event or 0.0, est_last) or None

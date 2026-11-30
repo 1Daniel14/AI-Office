@@ -17,6 +17,7 @@ AI OFFICE — локальний трекер активності ШІ-аген
   * HTTP (лише 127.0.0.1):
       GET  /api/status            — стан усіх агентів (JSON, поле working збережено)
       GET  /api/health            — перевірка живучості
+      GET  /api/stats             — статистика агентів: сьогодні / 7 днів / весь час (v2.2, stats.py)
       POST /api/event             — подія сесії (потрібен токен, див. api_token)
       POST /api/activity          — {"agent": "GEMINI", "hold": 20, "detail": "..."}
       GET  /api/activity?agent=X  — те саме для простих клієнтів
@@ -54,7 +55,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-__version__ = "2.1.1"
+__version__ = "2.2"
 IS_WIN = sys.platform == "win32"
 
 try:
@@ -71,6 +72,7 @@ except Exception:
     kb = ms = None
 
 import activity as act
+import stats as st
 
 FROZEN = getattr(sys, "frozen", False)
 # Ресурси (index.html, game.js): усередині .exe — у тимчасовій папці PyInstaller (sys._MEIPASS)
@@ -496,9 +498,23 @@ class Tracker:
         self.lock = threading.Lock()  # захищає active; моделлю керує її власний lock
         self.model = act.ActivityModel(pid_alive=pid_alive, file_mtime=file_mtime, transcript_probe=transcript_probe)
         self.sessions_path = self.data_dir / "sessions.json"
+        # v2.2: історія активності (SQLite). Без неї трекер працює як раніше.
+        self.stats: st.StatsStore | None = None
+        self.stats_error = ""
+        try:
+            self.stats = st.StatsStore(self.data_dir / "stats.db")
+            self.model.observer = self.stats
+        except Exception as exc:
+            self.stats_error = str(exc)[:200]
+            print(f"[{now_str()}] Статистика недоступна ({exc}) — трекінг працює без історії.")
         restored = self.model.restore(read_json(self.sessions_path, []))
         if restored and verbose:
             print(f"[{now_str()}] Відновлено живих сесій після перезапуску: {restored}")
+        if self.stats is not None:
+            # незакриті завдання попереднього запуску (сесію не відновлено) — за часом останньої події
+            closed = self.stats.close_orphans()
+            if closed and verbose:
+                print(f"[{now_str()}] Статистика: закрито незавершених записів попереднього запуску: {closed}")
         if settings_files is None:
             settings_files = {"claude": claude_dir / "settings.json",
                               "gemini": Path.home() / ".gemini" / "settings.json"}
@@ -549,11 +565,29 @@ class Tracker:
             self.model.note_source_error(source, f"некоректна подія: {exc}")
             raise
 
-    def save_state(self) -> None:
-        """Зберігає живі hook-сесії (для відновлення після падіння трекера) і стан інтеграцій."""
+    def save_state(self, force: bool = False) -> None:
+        """Зберігає живі hook-сесії (для відновлення після падіння трекера), стан інтеграцій
+        і контрольну точку живих завдань статистики."""
         if self.model.dirty:
             write_json_atomic(self.sessions_path, self.model.dump())
         self.integrations.save()
+        if self.stats is not None:
+            try:
+                self.stats.flush(force)
+            except Exception as exc:
+                if self.verbose:
+                    print(f"[{now_str()}] помилка збереження статистики: {exc}")
+
+    def stats_report(self) -> dict:
+        """GET /api/stats: агрегати за сьогодні / 7 днів / весь час (живі завдання — до поточної секунди)."""
+        if self.stats is None:
+            return {"ok": False, "error": "статистика недоступна: " + (self.stats_error or "немає бази")}
+        self.model.snapshot()          # перевірка живучості + серії приблизних джерел
+        with self.model.lock:
+            names = list(self.model.agents)
+        out = self.stats.summary(extra_agents=names)
+        out.update({"version": __version__, "app": APP_ID})
+        return out
 
     def status(self, private: bool = True) -> dict:
         now = time.time()
@@ -772,6 +806,12 @@ def make_handler(tracker: Tracker, port: int = DEFAULT_PORT):
                     return self._deny()
                 if url.path == "/api/status":
                     return self._json(200, tracker.status(private=kind in ("self", "local")))
+                if url.path == "/api/stats":
+                    try:
+                        res = tracker.stats_report()
+                    except Exception as exc:
+                        return self._json(500, {"ok": False, "error": f"помилка статистики: {exc}"})
+                    return self._json(200 if res.get("ok") else 503, res)
                 if url.path == "/api/activity":
                     q = parse_qs(url.query)
                     return self._activity({k: v[0] for k, v in q.items()})
@@ -939,7 +979,7 @@ def main() -> int:
     ap.add_argument("--no-fallback", action="store_true",
                     help="вимкнути приблизні джерела (файли ~/.claude, Enter/клік у вікнах)")
     ap.add_argument("--data-dir", default=None,
-                    help="папка для api_token, server.json, sessions.json (типово %%LOCALAPPDATA%%/AI-Office)")
+                    help="папка для api_token, server.json, sessions.json, stats.db (типово %%LOCALAPPDATA%%/AI-Office)")
     ap.add_argument("--strict-port", action="store_true", help="не шукати вільний порт, якщо --port зайнятий")
     args = ap.parse_args()
     if args.headless:
@@ -1035,7 +1075,7 @@ def main() -> int:
         print(f"[{now_str()}] Завершення: {reason}")
         tracker.stop.set()
         try:
-            tracker.save_state()
+            tracker.save_state(force=True)
             if read_json(server_file, {}).get("pid") == os.getpid():
                 server_file.unlink()
         except Exception:

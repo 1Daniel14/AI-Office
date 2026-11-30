@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8">
-<title>AI OFFICE v2.1.1</title>
+<title>AI OFFICE v2.2</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
   html, body { margin: 0; height: 100%; background: #120e1a; overflow: hidden; user-select: none;
@@ -68,6 +68,46 @@
   #mini { position: fixed; top: 10px; right: 10px; width: 44px; height: 44px; font-size: 22px; padding: 0;
     border: 4px solid #6b3a1c; box-shadow: 0 0 0 2px #2a160a, 4px 5px 0 rgba(0,0,0,.35); }
   #panel::-webkit-scrollbar { width: 8px; } #panel::-webkit-scrollbar-thumb { background: #c99a55; }
+
+  /* ---- v2.2: вікно статистики «Журнал офісу» (дерев'яна рамка + пергамент) ---- */
+  .statsrow { margin-top: 6px; }
+  #statsModal { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
+    background: rgba(18, 10, 24, .62); }
+  #statsModal.hidden { display: none; }
+  .sm-box { width: min(760px, 94vw); max-height: 90vh; display: flex; flex-direction: column;
+    background: #f6e2b3; color: #4a2812; font-size: 12px; border: 6px solid #8a4e24;
+    box-shadow: 0 0 0 3px #2a160a, inset 0 0 0 3px #b8743a, inset 0 0 0 6px #fff3cf, 8px 10px 0 rgba(0,0,0,.45); }
+  .sm-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; font-weight: bold; letter-spacing: 1px;
+    background: repeating-linear-gradient(90deg, #c98a48 0 22px, #bf7f3e 22px 24px); color: #fff3cf;
+    text-shadow: 2px 2px 0 #4a2812; border-bottom: 4px solid #6b3a1c; font-size: 14px; }
+  .sm-head span { flex: 1; }
+  .sm-body { padding: 10px; overflow-y: auto; }
+  .sm-body::-webkit-scrollbar { width: 8px; } .sm-body::-webkit-scrollbar-thumb { background: #c99a55; }
+  #statsPeriod { margin-bottom: 10px; }
+  .sm-office, .sm-card { border: 3px solid #c99a55; background: #fbeccb; padding: 7px; margin-bottom: 8px;
+    box-shadow: inset 0 0 0 2px #fff6dc, 3px 3px 0 rgba(107,58,28,.25); }
+  .sm-office { background: #f9e6bd; border-color: #a8693a; }
+  .sm-otitle { font-weight: bold; text-transform: uppercase; color: #7a3e14; margin-bottom: 6px; font-size: 11px; }
+  .sm-crow { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
+  .sm-crow b { font-size: 13px; }
+  .sm-time { margin-left: auto; font-weight: bold; font-size: 15px; letter-spacing: 1px; color: #4a2812; }
+  .sm-bar { height: 14px; border: 2px solid #6b3a1c; background: #e3c890; margin-bottom: 6px;
+    box-shadow: inset 2px 2px 0 #c9a76a; }
+  .sm-bar i { display: block; height: 100%; background-color: var(--c);
+    background-image: repeating-linear-gradient(90deg, rgba(255,255,255,.28) 0 2px, transparent 2px 8px, rgba(0,0,0,.22) 8px 10px);
+    box-shadow: inset 0 -3px 0 rgba(0,0,0,.25), inset 0 2px 0 rgba(255,255,255,.35); transition: width .4s steps(8); }
+  .sm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 4px; }
+  .sm-cell { border: 2px solid #e0c08a; background: #fff3cf; padding: 3px 5px; display: flex; flex-direction: column; gap: 1px; }
+  .sm-cell span { font-size: 10px; color: #7a5a3a; }
+  .sm-cell b { font-size: 12px; }
+  .sm-hours { display: flex; align-items: flex-end; gap: 2px; height: 42px; margin-top: 7px; padding: 3px;
+    border: 2px solid #c99a55; background: #fff3cf; }
+  .sm-hours i { flex: 1; background: #d9a55f; box-shadow: inset 0 2px 0 #f0c890; min-width: 3px; }
+  .sm-hours i.pk { background: #e07a3a; box-shadow: inset 0 2px 0 #f6a06a; }
+  .sm-hlabels { display: flex; justify-content: space-between; font-size: 9px; color: #8a6a4a; padding: 0 3px; }
+  .sm-foot { display: flex; align-items: center; gap: 4px; margin-top: 4px; }
+  #statsNote { flex: 1; font-size: 10px; color: #7a5a3a; }
+  #statsNote.err { color: #9a2a1a; font-weight: bold; }
 </style>
 </head>
 <body>
@@ -76,7 +116,7 @@
 <button id="mini" class="btn hidden" title="Відкрити панель (H)">🤖</button>
 <div id="panel">
   <div class="ph">
-    <span class="title">⚙ AI OFFICE <small>v2.1.1</small></span>
+    <span class="title">⚙ AI OFFICE <small>v2.2</small></span>
     <span id="conn" class="off" title="Стан локального трекера">● офлайн</span>
     <span id="winbtns">
       <button class="btn" id="wMin" title="Згорнути вікно">_</button>
@@ -91,6 +131,9 @@
       <input type="text" id="newName" maxlength="10" placeholder="Ім'я агента">
       <input type="color" id="newColor" value="#e05a8a" title="Колір">
       <button class="btn" id="addAgent">+ Агент</button>
+    </div>
+    <div class="seg statsrow">
+      <button class="btn" id="statsBtn" title="Час роботи, завдання й інструменти агентів: сьогодні / тиждень / весь час">📊 Статистика</button>
     </div>
 
     <div class="sec">Інтеграції</div>
@@ -120,6 +163,27 @@
 
     <div class="hint">«Авто» — стан визначає трекер: точно — через hooks Claude Code / Gemini CLI та розширення браузера; приблизно (резерв) — за файлами ~/.claude і Enter/кліком у вікнах. Рядок «ШІ:» — фактичний стан і таймер завдання.
       «Час доби: Авто» — за годинником ПК. Клавіша <b>H</b> ховає панель.</div>
+  </div>
+</div>
+
+<div id="statsModal" class="hidden" role="dialog" aria-modal="true" aria-labelledby="statsTitle">
+  <div class="sm-box">
+    <div class="sm-head"><span id="statsTitle">📜 Журнал офісу — статистика</span>
+      <button class="btn" id="statsClose" title="Закрити (Esc)">✕</button></div>
+    <div class="sm-body">
+      <div class="seg" id="statsPeriod">
+        <button class="btn" data-p="today">Сьогодні</button>
+        <button class="btn" data-p="week">Тиждень</button>
+        <button class="btn" data-p="all_time">Весь час</button>
+      </div>
+      <div id="statsOffice"></div>
+      <div id="statsAgents"></div>
+      <div class="sm-foot">
+        <span id="statsNote"></span>
+        <button class="btn" id="statsJson" title="Завантажити статистику (усі періоди) у JSON">⬇ JSON</button>
+        <button class="btn" id="statsCsv" title="Завантажити статистику (усі періоди) у CSV">⬇ CSV</button>
+      </div>
+    </div>
   </div>
 </div>
 
