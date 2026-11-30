@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8">
-<title>AI OFFICE v2.5</title>
+<title>AI OFFICE v2.6</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
   html, body { margin: 0; height: 100%; background: #120e1a; overflow: hidden; user-select: none;
@@ -105,6 +105,27 @@
   #edDeskOwner { font-size: 10px; color: var(--muted); margin-top: 3px; }
   body.editing #screen { outline: 3px dashed rgba(255, 216, 74, .55); outline-offset: -3px; }
 
+  /* ---- v2.6: рівень офісу, категорії каталогу, позначки «Рів. N» ---- */
+  .lvl { border: 2px solid var(--wood); background: var(--parch2); padding: 6px 8px 7px; margin: 0 0 4px;
+    box-shadow: inset 0 0 0 1px #fff8e6, 2px 2px 0 rgba(107,58,28,.18); }
+  .lvl-row { display: flex; align-items: center; gap: 6px; }
+  .lvl-row b { flex: 1; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lvl-badge { padding: 0 5px; border: 2px solid var(--wood); background: #f3d36b; font-weight: bold; white-space: nowrap; }
+  #lvlXp { font-size: 10px; color: var(--muted); white-space: nowrap; }
+  .lvl-bar { height: 10px; border: 2px solid var(--wood); background: #e8cf98; margin-top: 5px; box-shadow: inset 2px 2px 0 #c9a76a; }
+  .lvl-bar i { display: block; height: 100%; width: 0; background-color: #6fbf5a;
+    background-image: repeating-linear-gradient(90deg, rgba(255,255,255,.3) 0 2px, transparent 2px 8px);
+    box-shadow: inset 0 -2px 0 rgba(0,0,0,.2), inset 0 2px 0 rgba(255,255,255,.35); transition: width .5s steps(10); }
+  .lvl-next { font-size: 10px; color: var(--ink2); margin-top: 4px; line-height: 1.35; }
+  .ed-cats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; margin-bottom: 5px; }
+  .ed-cats .btn { font-size: 10px; padding: 3px 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ed-item { position: relative; }
+  .ed-item.locked { opacity: .55; background: #e0cfae; }
+  .ed-lvl { position: absolute; top: 1px; right: 1px; font-size: 8px; padding: 0 2px; background: #6b3a1c; color: #fff3cf; line-height: 1.3; }
+  .ed-item.locked .ed-lvl { background: #9a2a1a; }
+  .seg .btn .ed-lvl { position: static; margin-left: 3px; }
+  #edLoungeInfo { font-size: 11px; color: var(--ink2); margin-bottom: 4px; }
+
   /* ---- v2.2: вікно статистики «Журнал офісу» (дерев'яна рамка + пергамент; v2.5 — контраст і ієрархія) ---- */
   #statsModal { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
     background: rgba(18, 10, 24, .66); }
@@ -155,7 +176,7 @@
 <button id="mini" class="btn hidden" title="Відкрити панель (H)">🤖</button>
 <div id="panel">
   <div class="ph">
-    <span class="title">⚙ AI OFFICE <small>v2.5</small></span>
+    <span class="title">⚙ AI OFFICE <small>v2.6</small></span>
     <span id="conn" class="off" title="Стан локального трекера">● офлайн</span>
     <span id="winbtns">
       <button class="btn" id="wMin" title="Згорнути вікно">_</button>
@@ -171,6 +192,11 @@
 
   <!-- ===== 👥 Офіс ===== -->
   <div class="tab-pane pb active" data-pane="office">
+    <div class="lvl" id="lvlBox" title="Досвід офісу: 2 XP за хвилину реальної роботи ШІ + 15 XP за завершене завдання (історія — stats.db)">
+      <div class="lvl-row"><span class="lvl-badge" id="lvlNum">⭐ 1</span><b id="lvlName">Стартап у гаражі</b><span id="lvlXp">0 XP</span></div>
+      <div class="lvl-bar"><i id="lvlBar"></i></div>
+      <div class="lvl-next" id="lvlNext"></div>
+    </div>
     <div class="sec">Агенти</div>
     <div id="agents"></div>
     <div class="addrow">
@@ -201,25 +227,41 @@
       <button class="btn" id="edVariant" title="Інший варіант (рослина, вікно, картина, постер)">✦ Варіант</button>
       <button class="btn" id="edDelete" title="Видалити (Delete)">🗑 Видалити</button>
     </div>
+    <div class="seg row2"><button class="btn" id="edMove" title="Перемістити / підняти: клік по предмету — узяти в руку, ще клік — поставити (M)">✋ Перемістити / Підняти</button></div>
     <div id="edAgentRow" class="hidden">
       <div class="addrow row2"><span>Стіл агента:</span><select id="edAgent" title="Закріпити стіл за агентом"></select></div>
       <div id="edDeskOwner"></div>
     </div>
     <div class="sec">Каталог</div>
+    <div class="ed-cats" id="edCats"></div>
     <div class="ed-cat" id="edCatalog"></div>
+    <div id="edSurface" class="hidden">
+    <div class="sec">Кімната</div>
+    <div class="seg" id="edRoom">
+      <button class="btn" data-room="office">Основний зал</button>
+      <button class="btn" data-room="lounge">Лаунж-зона</button>
+    </div>
     <div class="sec">Підлога</div>
     <div class="seg" id="edFloor">
       <button class="btn" data-v="parquet">Паркет</button>
       <button class="btn" data-v="laminate">Ламінат</button>
       <button class="btn" data-v="carpet">Килим</button>
       <button class="btn" data-v="stone">Плитка</button>
+      <button class="btn" data-v="checker">Шахова</button>
+      <button class="btn" data-v="loft">Лофт</button>
     </div>
     <div class="sec">Стіни</div>
     <div class="seg" id="edWall">
       <button class="btn" data-v="paper">Шпалери</button>
       <button class="btn" data-v="wood">Дерево</button>
       <button class="btn" data-v="brick">Цегла</button>
+      <button class="btn" data-v="indigo">Індиго</button>
+      <button class="btn" data-v="library">Бібліотека</button>
     </div>
+    </div>
+    <div class="sec">Лаунж-зона</div>
+    <div id="edLoungeInfo"></div>
+    <div class="seg"><button class="btn" id="edLounge" title="Для тестування: відкрити лаунж-зону без рівня 2">🔓 Відкрити лаунж (тест)</button></div>
     <div class="sec">Планування</div>
     <div class="seg"><button class="btn" id="edReset" title="Повернути стандартне розташування меблів, підлогу й стіни">↺ Скинути до стандартного</button></div>
     <div class="seg row2">
@@ -254,6 +296,13 @@
       <button class="btn" data-v="night">Ніч</button>
     </div>
 
+    <div class="sec">Сусіди</div>
+    <div class="seg"><button class="btn" id="vkToggle" title="Будівля «Воєнкомат» поруч з офісом і фінал сценки «Звільнити» в ній">🏛 Будівля Воєнкомат: Увімк</button></div>
+    <div class="seg row2">
+      <button class="btn" id="camVK" title="Плавно показати сусідню будівлю">👀 Показати Воєнкомат</button>
+      <button class="btn" id="camHome" title="Камера — назад до офісу (Home)">⌂ До офісу</button>
+    </div>
+
     <div class="sec">Звук</div>
     <div class="seg">
       <button class="btn" id="sndToggle" title="Увімкнути / вимкнути всі звуки">🔊 Увімк</button>
@@ -271,7 +320,9 @@
       <p>Бейдж на картці — фактичний стан ШІ, ⏱ — таймер поточного завдання, тег — джерело даних.
         Наведіть на інтеграцію, щоб побачити підказку з підключення (setup_integrations.bat).</p>
       <p>«Час доби: Авто» — за годинником ПК. Клавіша <b>H</b> ховає панель.
-        У редакторі: <b>R</b> — повернути, <b>Del</b> — видалити, <b>Esc</b> — скасувати.</p>
+        У редакторі: <b>R</b> / правий клік — повернути, <b>M</b> — перемістити, <b>Del</b> — видалити, <b>Esc</b> — скасувати.</p>
+      <p><b>Камера:</b> коліщатко миші, перетягування сцени або <b>← →</b> — огляд лаунжу й сусідньої будівлі; <b>Home</b> — назад до офісу.
+        Рівень офісу росте від реальної роботи ШІ: 2 XP/хв і 15 XP за завершене завдання.</p>
     </div>
   </div>
 </div>
@@ -300,6 +351,7 @@
 
 <script src="sound.js"></script>
 <script src="editor.js"></script>
+<script src="progression.js"></script>
 <script src="game.js"></script>
 </body>
 </html>

@@ -1,5 +1,5 @@
 'use strict';
-/* Завантажує sound.js + game.js у Node VM із заглушками DOM/canvas, щоб тестувати логіку
+/* Завантажує sound.js + editor.js + progression.js + game.js у Node VM із заглушками DOM/canvas, щоб тестувати логіку
  * персонажів (Robot.update, planIdle, poll-стан) без браузера. Рендер не викликається. */
 const fs = require('fs');
 const path = require('path');
@@ -60,8 +60,8 @@ function loadGame() {
   };
   sandbox.window = sandbox;
   const ctx = vm.createContext(sandbox);
-  // v2.4–2.5: звуковий рушій і модель планування завантажуються перед game.js (як у index.html)
-  for (const f of ['sound.js', 'editor.js', 'game.js']) {
+  // v2.4–2.6: звуковий рушій, модель планування й прогресія завантажуються перед game.js (як у index.html)
+  for (const f of ['sound.js', 'editor.js', 'progression.js', 'game.js']) {
     const src = fs.readFileSync(path.join(__dirname, '..', '..', f), 'utf8');
     vm.runInContext(src, ctx, { filename: f });
   }

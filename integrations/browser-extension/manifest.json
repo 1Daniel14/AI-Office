@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AI Office Activity Tracker",
   "short_name": "AI Office",
-  "version": "2.5",
+  "version": "2.6",
   "description": "Локально повідомляє AI Office, коли ChatGPT / Gemini / Claude генерують відповідь. Лише технічні метадані, без тексту розмов.",
   "minimum_chrome_version": "121",
   "browser_specific_settings": {

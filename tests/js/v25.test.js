@@ -301,13 +301,14 @@ test('рендер: світіння, віньєтка, редактор (сіт
   assert.equal(g.run('setEditor(false)'), false);
 });
 
-test('збірка: editor.js у AI-Office.spec, build_exe.bat, run_tests.bat; версія 2.5 всюди', () => {
+test('збірка: editor.js у AI-Office.spec, build_exe.bat, run_tests.bat; одна версія всюди', () => {
   const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
   assert.match(read('AI-Office.spec'), /\('editor\.js', '\.'\)/);
   assert.match(read('build_exe.bat'), /--add-data "editor\.js;\."/);
   assert.match(read('run_tests.bat'), /editor\.js/);
-  assert.match(read('game.js'), /const VERSION = '2\.5'/);
-  assert.match(read('index.html'), /AI OFFICE v2\.5/);
-  assert.match(read('tracker.py'), /__version__ = "2\.5"/);
-  assert.equal(JSON.parse(read('integrations/browser-extension/manifest.json')).version, '2.5');
+  // v2.6: версія зростає — тут перевіряється узгодженість (конкретне число — у тесті поточної версії)
+  const ver = read('game.js').match(/const VERSION = '([\d.]+)'/)[1];
+  assert.ok(read('index.html').includes('AI OFFICE v' + ver));
+  assert.ok(read('tracker.py').includes(`__version__ = "${ver}"`));
+  assert.equal(JSON.parse(read('integrations/browser-extension/manifest.json')).version, ver);
 });

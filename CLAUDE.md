@@ -13,7 +13,7 @@
   закриваються за останньою подією. Лише метадані часу й кількості.
 - `tracker.py` — HTTP-сервер (лише 127.0.0.1), резервні джерела (файли `~/.claude`, Enter/клік у вікнах),
   токен API, запуск вікна Edge/Chrome `--app`. `--headless` = фоновий трекер без вікна.
-- `game.js` + `index.html` — рендер офісу й панель. Читає `GET /api/status`, а вікно «Статистика» — `GET /api/stats` (лише поки відкрите).
+- `game.js` + `index.html` — рендер офісу й панель. Читає `GET /api/status`, а вікно «Статистика» — `GET /api/stats` (поки відкрите); база XP прогресії — `GET /api/stats` раз на хвилину.
   Ігровий стан робота (`atDesk`, `tasks`, `mode()`) відокремлений від реального стану ШІ (`robot.ai`).
   v2.3: персонажі — `lookFor()` (фірмові образи CLAUDE/GEMINI/GPT, кастомні — з хешу імені), `animOf()` (стан → анімація),
   кліки (`hitTest`/`pokeRobot`/`petCat`, «няв» — Web Audio). Реакції на клік лише візуальні (`r.react`), не чіпають `tasks`/`path`.
@@ -24,9 +24,17 @@
   (`agentBadge()`); меблі — з планування (`layout`, `syncLayout()`/`applyLayout()`, малювання — `ART` + `drawItem()`
   з трансформацією «рідного» спрайта); освітлення — ключові кадри `AMB_KEYS`, `stepAmbient()`, `pixelGlow()`;
   редактор — `edit`, `editStartPlace()`/`editRotate()`/`editDelete()`/`importLayoutText()`.
-- `editor.js` (v2.5) — модель планування без DOM (`AIOfficeLayout`): каталог `TYPES`, `defaultLayout()` (= офіс v2.4),
+  v2.6: камера — `cam`, `updateCamera()`/`panCamera()`/`camShow()` (VX0/OFFX змінюються щокадру; статичний шар `staticCv`
+  покриває весь світ [SX0, SX1]); нерухомі меблі — `ART.still` → `drawCached()` (`spriteCache`, скидається в `buildStatic()`);
+  взаємодія — пози `play`/`warm`/`read`/`tap`, місця з `pick`/`emote`, кіт — `CAT_SPOTS`/`planCatItems()`;
+  прогресія — `Prog`, `gainXP()`/`handleLevelEvent()`/`checkLoungeUnlock()`/`syncProgress()`; сценка «Звільнити» з
+  Воєнкоматом — фази `drive→park→unload→inside→escape|talk→brawl→after→meek→home`, `raidRng` (50/50), `settings.voenkomat`.
+- `editor.js` (v2.5–2.6) — модель планування без DOM (`AIOfficeLayout`): каталог `TYPES` (49 предметів, `CATEGORIES`, `lvl`), `defaultLayout()` (= офіс v2.4),
   `buildGrid()`/`reachMap()`/`validate()`/`canPlace()` — кожна зміна меблів мусить лишати досяжними крісла, каву,
-  диван, двері й вихід; збереження в `localStorage` (`ai-office-layout`). Завантажується перед `game.js`.
+  диван, двері, вихід і (v2.6) прохід до лаунжу; збереження в `localStorage` (`ai-office-layout`). Завантажується перед `game.js`.
+  v2.6: сітка — 800 px (`GRID_W`); лаунж — `setLounge()`/`loungeOpen()` (`LOUNGE`, `LOUNGE_DOOR`), `footRects()` (L-слід), `catSpots()`.
+- `progression.js` (v2.6) — прогресія без DOM (`AIOfficeProgression`): `LEVELS` (10), `xpFromStats()`, `levelFor()`,
+  `createProgress()` (XP лише зростає; `localStorage` `ai-office-progress`). Рівень 2 відкриває лаунж. Завантажується перед `game.js`.
 - `sound.js` — звуковий рушій (Web Audio, процедурний синтез, без аудіофайлів): `AIOfficeSound.createSound()` →
   `Sound.play()`/`tick()`; налаштування в `localStorage` (`ai-office-sound`). Завантажується перед `game.js`.
 - `dialogues.json` — репліки персонажів для користувача (`GET /dialogues.json`: спершу файл поруч із `.exe`/`tracker.py`).
@@ -50,7 +58,7 @@
 - Сервер — тільки `127.0.0.1`; endpoint-и, що змінюють стан, захищені (токен / перевірка Origin і Host).
 - Зберігати сумісність API: `/api/status` (поле `working`), `/api/health`, `/api/activity`, `/api/heartbeat`, `/api/bye`, `/api/stats`.
 - Не змінювати без окремого запиту: зовнішність персонажів (з v2.3 — у стилі Stardew Valley), планування офісу, меблі, кота, діалоги, анімації,
-  погоду, події (v2.4), звуки, стандартне планування (`defaultLayout()`), сценку «Звільнити» (ТЦК). Нові звуки — лише процедурні (Web Audio), без аудіофайлів. Без платних API нейромереж. Не погіршувати продуктивність.
+  погоду, події (v2.4), звуки, стандартне планування (`defaultLayout()`), сценку «Звільнити» (ТЦК, з v2.6 — з Воєнкоматом), рівні й пороги XP. Нові звуки — лише процедурні (Web Audio), без аудіофайлів. Без платних API нейромереж. Не погіршувати продуктивність.
 - Не переписувати `game.js` / `tracker.py` повністю без технічної необхідності — точкові зміни.
 - Глобальні конфіги користувача (`~/.claude/settings.json`, `~/.gemini/settings.json`) змінювати лише через
   інсталятори з попереднім переглядом і резервною копією.
@@ -77,8 +85,9 @@ Python-тести: `tests/test_activity.py` (логіка, фіктивний г
 `tests/test_stats.py` (історія/агрегати/відновлення, фіктивний годинник), `tests/test_stats_api.py` (`/api/stats`),
 `tests/test_hybrid_23.py` (гібрид розширення + вікна, правила заголовків), `tests/test_recovery_24.py` (автопідхоплення,
 `/dialogues.json`). JS: `tests/js/v23.test.js` — стрімінг-детектор, зовнішність, анімації, кліки по коту/персонажах;
-`tests/js/v24.test.js` — репліки, події, звук; `tests/js/v25.test.js` — вкладки, планування, маршрути, освітлення.
-`game_harness.js` завантажує `sound.js` + `editor.js` + `game.js`.
+`tests/js/v24.test.js` — репліки, події, звук; `tests/js/v25.test.js` — вкладки, планування, маршрути, освітлення;
+`tests/js/v26.test.js` — каталог, «Перемістити», лаунж, взаємодія з меблями й кота, прогресія, Воєнкомат (обидві гілки), камера, кеш.
+`game_harness.js` завантажує `sound.js` + `editor.js` + `progression.js` + `game.js`.
 JS-тести: `tests/js/` — hooks, інсталятор, розширення, поведінка роботів (game.js у Node VM із заглушками canvas).
 
 ## Запуск

@@ -1,6 +1,6 @@
 'use strict';
 /* ==========================================================================
-   AI OFFICE v2.4 — звуковий рушій (Web Audio API)
+   AI OFFICE v2.6 — звуковий рушій (Web Audio API)
    Усі звуки синтезуються процедурно (м'який 8-bit / cozy), без аудіофайлів:
      key     — тихе клацання клавіш (ембієнт, поки ШІ працює за столом)
      rain    — м'який шум дощу (ембієнт, коли «Дощ» або злива)
@@ -10,6 +10,9 @@
      ui      — легкий клік інтерфейсу
      meow    — піксельне «няв» кота (з v2.3)
      thunder — далекий м'який грім
+     v2.6: pop — «чпок» меблів (поставити / підняти), fanfare — новий рівень офісу,
+     horn — сигнал бусика ТЦК, steps — швидкі кроки втечі, slap — мультяшний ляпас,
+     crackle — потріскування каміна (ембієнт, поки камін стоїть в офісі)
    Налаштування (увімк/без звуку, гучність, ембієнт) — у localStorage «ai-office-sound».
    AudioContext створюється лише після жесту користувача (клік/клавіша) — правила автозапуску браузерів.
    ========================================================================== */
@@ -37,7 +40,7 @@
     const storage = opts.storage || root.localStorage;
     const getAC = opts.getAC || (() => root.AudioContext || root.webkitAudioContext);
     const st = loadSettings(storage);
-    let ctx = null, master = null, noiseBuf = null, rain = null, keyAcc = 0;
+    let ctx = null, master = null, noiseBuf = null, rain = null, keyAcc = 0, fireAcc = 0, crackles = 0;
 
     const save = () => { try { storage.setItem(KEY, JSON.stringify(st)); } catch { /* ignore */ } };
     const level = () => (st.enabled ? st.volume : 0);
@@ -162,6 +165,57 @@
         src.connect(f); f.connect(g); g.connect(master); src.loop = true;
         src.start(t); src.stop(t + 3.3);
       },
+      // v2.6: «чпок» — короткий дерев'яний тон, що падає вниз, + клацання
+      pop(c) {
+        const t = c.currentTime + 0.005, o = c.createOscillator(), g = envGain(c, t, 0.004, 0.16, t + 0.16);
+        o.type = 'sine'; o.frequency.setValueAtTime(rnd(620, 700), t); o.frequency.exponentialRampToValueAtTime(190, t + 0.12);
+        o.connect(g); o.start(t); o.stop(t + 0.2);
+        noiseHit(c, t, 0.025, 0.05, 'highpass', 2400);
+      },
+      // Фанфара нового рівня: висхідне арпеджіо (до-мі-соль-до) і теплий акорд
+      fanfare(c) {
+        const t = c.currentTime + 0.02;
+        [523.3, 659.3, 784, 1046.5].forEach((f, i) => {
+          tone(c, 'square', f, t + i * 0.11, 0.16, 0.03, 0.006);
+          tone(c, 'triangle', f, t + i * 0.11, 0.22, 0.07, 0.006);
+        });
+        for (const f of [523.3, 659.3, 784, 1046.5]) tone(c, 'triangle', f, t + 0.48, 0.9, 0.045, 0.02);
+        tone(c, 'sine', 1568, t + 0.5, 0.7, 0.03, 0.01);
+      },
+      // Сигнал бусика: «біп-біп» двома квадратними тонами через фільтр
+      horn(c) {
+        const t = c.currentTime + 0.01, lp = c.createBiquadFilter();
+        lp.type = 'lowpass'; lp.frequency.value = 1400; lp.connect(master);
+        for (const d of [0, 0.26]) {
+          const g = c.createGain();
+          g.gain.setValueAtTime(0.0001, t + d); g.gain.exponentialRampToValueAtTime(0.09, t + d + 0.02);
+          g.gain.setValueAtTime(0.09, t + d + 0.15); g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.2);
+          g.connect(lp);
+          for (const f of [392, 494]) { const o = c.createOscillator(); o.type = 'square'; o.frequency.value = f; o.connect(g); o.start(t + d); o.stop(t + d + 0.22); }
+        }
+      },
+      // Швидкі кроки втечі: чотири м'які глухі «туп»
+      steps(c) {
+        const t = c.currentTime + 0.005;
+        for (let i = 0; i < 4; i++) noiseHit(c, t + i * 0.09 + rnd(0, 0.015), 0.05, 0.07, 'lowpass', rnd(300, 420), 1.4);
+      },
+      // Мультяшний ляпас: різкий шумовий «ляп» + низький «бум» і пружний «бойнь»
+      slap(c) {
+        const t = c.currentTime + 0.005;
+        noiseHit(c, t, 0.09, 0.22, 'bandpass', rnd(2200, 2900), 0.9);
+        const o = c.createOscillator(), g = envGain(c, t, 0.003, 0.12, t + 0.14);
+        o.type = 'sine'; o.frequency.setValueAtTime(180, t); o.frequency.exponentialRampToValueAtTime(70, t + 0.12);
+        o.connect(g); o.start(t); o.stop(t + 0.16);
+        const b = c.createOscillator(), bg = envGain(c, t + 0.08, 0.01, 0.035, t + 0.4);
+        b.type = 'triangle'; b.frequency.setValueAtTime(420, t + 0.08); b.frequency.linearRampToValueAtTime(260, t + 0.4);
+        b.connect(bg); b.start(t + 0.08); b.stop(t + 0.42);
+      },
+      // Потріскування каміна: крихітний сухий «трісь»
+      crackle(c) {
+        const t = c.currentTime + rnd(0, 0.04);
+        noiseHit(c, t, rnd(0.012, 0.03), rnd(0.03, 0.07), 'highpass', rnd(1400, 3200), 0.8);
+        if (Math.random() < 0.25) noiseHit(c, t + 0.02, 0.06, 0.02, 'lowpass', 500, 0.7);
+      },
     };
 
     /** Відтворити звук. gesture=true — виклик із обробника кліку (можна створити AudioContext). */
@@ -206,10 +260,16 @@
       return true;
     }
 
-    /** Кожен кадр: typing — скільки персонажів друкує за столом, rain — 0 / 1 (дощ) / 2 (злива).
+    /** Кожен кадр: typing — скільки персонажів друкує за столом, rain — 0 / 1 (дощ) / 2 (злива),
+     *  fire — скільки камінів стоїть в офісі (v2.6: тихе потріскування).
      *  Повертає кількість запланованих клацань клавіш (для тестів). */
     function tick(dt, state = {}) {
       setRain(state.rain || 0);
+      const fires = Math.min(2, state.fire || 0);
+      if (fires && st.enabled && st.ambient && ctx && ctx.state === 'running') {
+        fireAcc += dt * 2.6 * fires * rnd(0.3, 1.7);
+        while (fireAcc >= 1) { fireAcc -= 1; if (play('crackle')) crackles++; }
+      } else fireAcc = 0;
       const n = Math.min(3, state.typing || 0);
       if (!n || !st.enabled || !st.ambient || !ctx || ctx.state !== 'running') { keyAcc = 0; return 0; }
       keyAcc += dt * (3.5 + 2.5 * n) * rnd(0.4, 1.6);   // нерівномірний ритм друку
@@ -224,6 +284,7 @@
       unlock() { return !!ensure(true); },
       get ready() { return !!ctx && ctx.state === 'running'; },
       get rainOn() { return !!rain; },
+      get crackles() { return crackles; },
       setEnabled(v) { st.enabled = !!v; applyVolume(); if (!st.enabled) setRain(0); save(); return st.enabled; },
       setVolume(v) { st.volume = normalizeSettings({ volume: v }).volume; applyVolume(); save(); return st.volume; },
       setAmbient(v) { st.ambient = !!v; if (!st.ambient) setRain(0); save(); return st.ambient; },

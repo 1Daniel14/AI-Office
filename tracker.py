@@ -24,7 +24,7 @@ AI OFFICE — локальний трекер активності ШІ-аген
       GET  /api/activity?agent=X  — те саме для простих клієнтів
       POST /api/pair              — видає токен розширенню браузера
       POST /api/heartbeat, /api/bye — життєвий цикл вікна симулятора
-      GET  /                      — сам симулятор (index.html, game.js, sound.js)
+      GET  /                      — сам симулятор (index.html, game.js, sound.js, editor.js, progression.js)
       GET  /dialogues.json        — v2.4: репліки персонажів (спершу файл поруч із .exe / tracker.py)
   * Захист: перевірка Host (DNS rebinding), запити з чужих сайтів (Origin /
     Sec-Fetch-Site) не можуть змінювати стан; /api/event — лише з токеном.
@@ -57,7 +57,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-__version__ = "2.5"
+__version__ = "2.6"
 IS_WIN = sys.platform == "win32"
 
 try:
