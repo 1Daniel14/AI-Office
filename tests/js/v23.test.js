@@ -124,7 +124,8 @@ test('кава біля кавомашини: заварити, потім пи�
   assert.equal(tasks[1].dir, 'up', 'спершу обличчям до машини');
   r.clearTasks(); r.tasks = tasks; step(30);
   assert.ok(r.pose === 'drink' || !r.tasks.includes(drink), 'п\'є каву або вже допив');
-  if (r.pose === 'drink') assert.equal(r.cup, 'mug');
+  // за 30 с персонаж може вже допити й піти до кулера (паперовий стаканчик) — перевіряємо саме каву
+  if (r.pose === 'drink' && r.tasks[0] === drink) assert.equal(r.cup, 'mug');
 });
 
 test('клік по персонажу: реакція не збиває завдання й маршрут', () => {
@@ -162,6 +163,8 @@ test('клік по коту: зупинка, мурчання, сердечко
   const node = () => ({ connect() {}, start() { calls.push('start'); }, stop() {}, frequency: param(), detune: param(), gain: param(), Q: param(), type: '' });
   g.ctx.AudioContext = class { constructor() { this.currentTime = 0; this.state = 'running'; this.destination = {}; }
     createOscillator() { return node(); } createGain() { return node(); } createBiquadFilter() { return node(); } };
+  // персонажі блукають випадково — відводимо їх, щоб жоден не опинився під курсором замість кота
+  g.run('for (const r of robots) { r.x = 20; r.y = 236; r.path = []; }');
   g.run('cat.x = 300; cat.y = 150; catGo(100, 150, { state: "sit", t: 3 })');
   assert.equal(g.run('cat.state'), 'walk');
   assert.equal(g.run('interactAt(300, 146)'), 'cat');

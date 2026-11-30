@@ -5,7 +5,7 @@ a = Analysis(
     ['tracker.py'],
     pathex=[],
     binaries=[],
-    datas=[('index.html', '.'), ('game.js', '.'), ('sound.js', '.'), ('dialogues.json', '.')],
+    datas=[('index.html', '.'), ('game.js', '.'), ('sound.js', '.'), ('editor.js', '.'), ('dialogues.json', '.')],
     hiddenimports=['activity', 'stats', 'sqlite3', 'pynput.keyboard._win32', 'pynput.mouse._win32'],
     hookspath=[],
     hooksconfig={},

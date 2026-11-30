@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8">
-<title>AI OFFICE v2.4</title>
+<title>AI OFFICE v2.5</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
   html, body { margin: 0; height: 100%; background: #120e1a; overflow: hidden; user-select: none;
@@ -11,111 +11,142 @@
   #screen { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block;
     image-rendering: pixelated; image-rendering: crisp-edges; }
 
-  /* ---- Stardew-подібна панель ---- */
-  #panel { position: fixed; top: 10px; right: 10px; width: 312px; max-height: calc(100vh - 20px); overflow-y: auto;
-    background: #f6e2b3; color: #4a2812; font-size: 12px; border: 4px solid #6b3a1c;
+  /* ---- Stardew-подібна панель (v2.5: вкладки, контрастне «чорнило» на теплому пергаменті) ---- */
+  :root { --ink: #3a1f0e; --ink2: #5e3a1e; --muted: #6e4a2a; --parch: #f8e7bd; --parch2: #fdf1d4; --wood: #6b3a1c; --wood2: #c99a55; }
+  #panel { position: fixed; top: 10px; right: 10px; width: 324px; max-height: calc(100vh - 20px); overflow-y: auto;
+    background: var(--parch); color: var(--ink); font-size: 12px; line-height: 1.4; border: 4px solid var(--wood);
     box-shadow: 0 0 0 2px #2a160a, inset 0 0 0 2px #fff3cf, 5px 6px 0 rgba(0,0,0,.35); }
-  #panel.hidden, #mini.hidden { display: none; }
+  #panel.hidden, #mini.hidden, .hidden { display: none !important; }
   .ph { display: flex; align-items: center; gap: 6px; padding: 6px 8px; background: #d9a55f;
-    border-bottom: 3px solid #6b3a1c; font-weight: bold; position: sticky; top: 0; z-index: 2; }
+    border-bottom: 3px solid var(--wood); font-weight: bold; position: sticky; top: 0; z-index: 3; }
   .ph .title { flex: 1; letter-spacing: 1px; }
-  #conn { font-size: 10px; padding: 1px 5px; border: 2px solid #6b3a1c; background: #f6e2b3; }
+  #conn { font-size: 10px; padding: 1px 5px; border: 2px solid var(--wood); background: var(--parch); }
   #conn.on { color: #1f6b2a; } #conn.off { color: #9a2a1a; }
-  .pb { padding: 8px; }
-  .sec { margin: 10px 0 4px; font-weight: bold; text-transform: uppercase; font-size: 11px; color: #7a3e14;
-    border-bottom: 2px dashed #c99a55; padding-bottom: 2px; }
-  .btn { background: #e8c584; border: 2px solid #6b3a1c; color: #4a2812; font: inherit; font-size: 11px;
-    padding: 3px 6px; cursor: pointer; box-shadow: inset -2px -2px 0 #c99a55, inset 2px 2px 0 #fbe6b8; }
+  /* вкладки — прилипають під заголовком; перемикання лише CSS-класами (id елементів не змінюються) */
+  .tabs { display: flex; gap: 3px; padding: 5px 6px 0; background: #e4b878; border-bottom: 3px solid var(--wood);
+    position: sticky; top: 33px; z-index: 2; }
+  .tab { flex: 1; font: inherit; font-size: 11px; font-weight: bold; color: var(--ink2); cursor: pointer; padding: 4px 2px 5px;
+    background: #d9a55f; border: 2px solid var(--wood); border-bottom: none; box-shadow: inset 2px 2px 0 #eec488; white-space: nowrap; }
+  .tab:hover { background: #e8bd7c; }
+  .tab.on { background: var(--parch); color: var(--ink); margin-bottom: -3px; padding-bottom: 8px; box-shadow: inset 2px 2px 0 #fff6d8; }
+  .tab-pane { display: none; } .tab-pane.active { display: block; }
+  .pb { padding: 8px 9px 10px; }
+  .sec { margin: 12px 0 6px; font-weight: bold; text-transform: uppercase; font-size: 11px; color: #6e3210; letter-spacing: .5px;
+    border-bottom: 2px dashed var(--wood2); padding-bottom: 2px; }
+  .pb > .sec:first-child { margin-top: 2px; }
+  .btn { background: #e8c584; border: 2px solid var(--wood); color: var(--ink); font: inherit; font-size: 11px;
+    padding: 3px 6px; cursor: pointer; box-shadow: inset -2px -2px 0 var(--wood2), inset 2px 2px 0 #fbe6b8; }
   .btn:hover { background: #f0d49a; }
-  .btn:active { box-shadow: inset 2px 2px 0 #c99a55; }
+  .btn:active { box-shadow: inset 2px 2px 0 var(--wood2); }
   .btn.on { background: #e07a3a; color: #fff; box-shadow: inset -2px -2px 0 #a84e20, inset 2px 2px 0 #f6a06a; }
-  .btn:disabled { opacity: .55; cursor: default; }
+  .btn:disabled { opacity: .5; cursor: default; }
   .seg { display: flex; gap: 3px; flex-wrap: wrap; }
   .seg .btn { flex: 1; }
-  .agent { border: 2px solid #c99a55; background: #fbeccb; padding: 5px; margin-bottom: 6px; }
-  .arow { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
-  .arow b { flex: 1; }
-  .dot { width: 10px; height: 10px; background: var(--c); border: 2px solid #2a160a; box-shadow: 0 0 6px var(--g); }
-  .st { font-size: 10px; padding: 1px 4px; border: 2px solid #6b3a1c; background: #fff3cf; }
-  .st.work { background: #7bd389; } .st.raid { background: #f08a7a; }
-  .arow2 { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
-  .info { flex: 1; font-size: 10px; color: #7a5a3a; line-height: 1.25; }
-  .fire { white-space: nowrap; }
-  /* v2.1: фактичний стан ШІ з трекера */
-  .ai-row { display: flex; align-items: center; gap: 5px; margin-top: 5px; font-size: 10px; }
-  .ai-st { padding: 1px 4px; border: 2px solid #6b3a1c; background: #fff3cf; font-weight: bold; white-space: nowrap; }
+  .row2 { margin-top: 5px; }
+
+  /* ---- картки агентів ---- */
+  .agent { border: 2px solid var(--wood2); background: var(--parch2); padding: 7px 8px; margin-bottom: 8px;
+    box-shadow: inset 0 0 0 1px #fff8e6, 2px 2px 0 rgba(107,58,28,.18); }
+  .arow { display: flex; align-items: center; gap: 7px; margin-bottom: 6px; }
+  .arow b { flex: 1; font-size: 13px; letter-spacing: .5px; }
+  .dot { width: 10px; height: 10px; background: var(--c); border: 2px solid #2a160a; box-shadow: 0 0 6px var(--g); flex: none; }
+  .ai-st { padding: 1px 6px; border: 2px solid var(--wood); background: #fff3cf; font-weight: bold; white-space: nowrap; font-size: 11px; }
   .ai-st.work { background: #7bd389; } .ai-st.tool { background: #8ac6e8; } .ai-st.wait { background: #f3d36b; }
-  .ai-st.err { background: #f08a7a; } .ai-st.off { background: #cdb894; color: #6a5236; }
-  .ai-tm { font-weight: bold; letter-spacing: 1px; color: #4a2812; white-space: nowrap; }
-  .ai-ses { margin-left: auto; color: #7a5a3a; white-space: nowrap; }
-  .ai-src { font-size: 10px; color: #7a5a3a; margin-top: 3px; }
-  .ai-conf { padding: 0 3px; border: 1px solid #c99a55; }
-  .ai-conf.exact { background: #d6f0c8; color: #1f6b2a; border-color: #5a9a4a; }
-  .integ { font-size: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 3px 0;
-    border-bottom: 1px dashed #e0c08a; }
-  .integ b { flex: 0 0 118px; } .integ-ago { color: #7a5a3a; margin-left: auto; }
-  .integ-hint { flex-basis: 100%; color: #8a6a4a; font-size: 9px; }
-  .integ-off { font-size: 10px; color: #8a6a4a; }
-  .ai-conf.est { background: #fbe0b0; color: #8a4a12; border-color: #c99a55; }
-  .rm { padding: 0 5px; }
+  .ai-st.think { background: #c6a8f0; }
+  .ai-st.err, .ai-st.raid { background: #f08a7a; } .ai-st.off { background: #cdb894; color: #5a4226; }
+  .tele { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 11px; color: var(--ink2); }
+  .ai-tm { font-weight: bold; letter-spacing: 1px; color: var(--ink); white-space: nowrap; }
+  .ai-conf { padding: 0 5px; border: 1px solid var(--wood2); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
+  .ai-conf.exact { background: #d6f0c8; color: #1f5a22; border-color: #5a9a4a; }
+  .ai-conf.est { background: #fbe0b0; color: #7a3a0a; border-color: #c99a55; }
+  .ai-ses { margin-left: auto; color: var(--muted); white-space: nowrap; font-size: 10px; }
+  .info { font-size: 11px; color: var(--muted); margin-top: 3px; min-height: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .afoot { display: flex; justify-content: flex-end; margin-top: 6px; padding-top: 6px; border-top: 1px dashed #e0c08a; }
+  .btn.fire { background: #f2c2a8; color: #7a1e10; border-color: #8a2e1a; box-shadow: inset -2px -2px 0 #d08a6a, inset 2px 2px 0 #fbe0d0; white-space: nowrap; }
+  .btn.fire:hover { background: #f6d2bc; }
+  .rm { padding: 0 6px; }
   .addrow { display: flex; gap: 4px; align-items: center; }
   .addrow input[type=text] { flex: 1; min-width: 0; font: inherit; font-size: 11px; padding: 3px 4px;
-    border: 2px solid #6b3a1c; background: #fff8e4; color: #4a2812; text-transform: uppercase; }
-  .addrow input[type=color] { width: 28px; height: 24px; padding: 0; border: 2px solid #6b3a1c; background: none; }
-  .hint { font-size: 10px; color: #8a6a4a; margin-top: 8px; line-height: 1.35; }
+    border: 2px solid var(--wood); background: #fff8e4; color: var(--ink); text-transform: uppercase; }
+  .addrow input[type=color] { width: 28px; height: 24px; padding: 0; border: 2px solid var(--wood); background: none; }
+  .addrow select { flex: 1; min-width: 0; font: inherit; font-size: 11px; padding: 2px; border: 2px solid var(--wood); background: #fff8e4; color: var(--ink); }
+
+  /* ---- інтеграції: рівні однорядкові позиції, деталі — у підказці ---- */
+  .integ { font-size: 11px; display: grid; grid-template-columns: 1fr auto 76px; align-items: center; gap: 6px; padding: 4px 0;
+    border-bottom: 1px dashed #e0c08a; cursor: help; }
+  .integ b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .integ .ai-st { font-size: 10px; }
+  .integ-ago { color: var(--muted); text-align: right; white-space: nowrap; font-size: 10px; }
+  .integ-off { font-size: 11px; color: var(--muted); }
+  .hint { font-size: 11px; color: var(--ink2); margin-top: 6px; line-height: 1.5; padding: 6px 7px; background: var(--parch2);
+    border: 2px dashed var(--wood2); }
+  .hint p { margin: 0 0 4px; } .hint p:last-child { margin: 0; }
   #winbtns { display: none; gap: 3px; }
   #winbtns.show { display: flex; }
   #mini { position: fixed; top: 10px; right: 10px; width: 44px; height: 44px; font-size: 22px; padding: 0;
-    border: 4px solid #6b3a1c; box-shadow: 0 0 0 2px #2a160a, 4px 5px 0 rgba(0,0,0,.35); }
-  #panel::-webkit-scrollbar { width: 8px; } #panel::-webkit-scrollbar-thumb { background: #c99a55; }
+    border: 4px solid var(--wood); box-shadow: 0 0 0 2px #2a160a, 4px 5px 0 rgba(0,0,0,.35); }
+  #panel::-webkit-scrollbar { width: 8px; } #panel::-webkit-scrollbar-thumb { background: var(--wood2); }
 
-  /* ---- v2.2: вікно статистики «Журнал офісу» (дерев'яна рамка + пергамент) ---- */
-  .statsrow { margin-top: 6px; }
+  /* ---- v2.4: події, репліки, звук ---- */
+  .onote { font-size: 11px; color: var(--ink2); min-height: 14px; margin-top: 4px; line-height: 1.35; }
+  .onote.err { color: #9a2a1a; font-weight: bold; }
+  .volrow { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 11px; }
+  .volrow input[type=range] { flex: 1; min-width: 0; accent-color: #e07a3a; height: 14px; cursor: pointer; }
+  .volrow input[type=range]:disabled { opacity: .5; cursor: default; }
+  #sndVolV { width: 34px; text-align: right; font-weight: bold; }
+
+  /* ---- v2.5: редактор планування ---- */
+  .ed-cat { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; }
+  .ed-item { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 3px 2px; min-height: 42px; }
+  .ed-ic { font-size: 15px; line-height: 1.1; }
+  .ed-nm { font-size: 9px; line-height: 1.15; text-align: center; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .ed-sel { padding: 5px 7px; border: 2px solid var(--wood2); background: var(--parch2); min-height: 18px; margin-bottom: 5px; font-size: 11px; }
+  .ed-none { color: var(--muted); } .ed-var { color: var(--muted); font-size: 10px; }
+  #edDeskOwner { font-size: 10px; color: var(--muted); margin-top: 3px; }
+  body.editing #screen { outline: 3px dashed rgba(255, 216, 74, .55); outline-offset: -3px; }
+
+  /* ---- v2.2: вікно статистики «Журнал офісу» (дерев'яна рамка + пергамент; v2.5 — контраст і ієрархія) ---- */
   #statsModal { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
-    background: rgba(18, 10, 24, .62); }
+    background: rgba(18, 10, 24, .66); }
   #statsModal.hidden { display: none; }
-  .sm-box { width: min(760px, 94vw); max-height: 90vh; display: flex; flex-direction: column;
-    background: #f6e2b3; color: #4a2812; font-size: 12px; border: 6px solid #8a4e24;
+  .sm-box { width: min(780px, 94vw); max-height: 90vh; display: flex; flex-direction: column; position: relative;
+    background: var(--parch); color: var(--ink); font-size: 12px; line-height: 1.4; border: 6px solid #8a4e24;
     box-shadow: 0 0 0 3px #2a160a, inset 0 0 0 3px #b8743a, inset 0 0 0 6px #fff3cf, 8px 10px 0 rgba(0,0,0,.45); }
-  .sm-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; font-weight: bold; letter-spacing: 1px;
-    background: repeating-linear-gradient(90deg, #c98a48 0 22px, #bf7f3e 22px 24px); color: #fff3cf;
-    text-shadow: 2px 2px 0 #4a2812; border-bottom: 4px solid #6b3a1c; font-size: 14px; }
+  .sm-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px; font-weight: bold; letter-spacing: 1px;
+    background: repeating-linear-gradient(90deg, #c98a48 0 22px, #bf7f3e 22px 24px); color: #fff6dc;
+    text-shadow: 2px 2px 0 #3a1f0e; border-bottom: 4px solid var(--wood); font-size: 15px; }
   .sm-head span { flex: 1; }
-  .sm-body { padding: 10px; overflow-y: auto; }
-  .sm-body::-webkit-scrollbar { width: 8px; } .sm-body::-webkit-scrollbar-thumb { background: #c99a55; }
-  #statsPeriod { margin-bottom: 10px; }
-  .sm-office, .sm-card { border: 3px solid #c99a55; background: #fbeccb; padding: 7px; margin-bottom: 8px;
-    box-shadow: inset 0 0 0 2px #fff6dc, 3px 3px 0 rgba(107,58,28,.25); }
-  .sm-office { background: #f9e6bd; border-color: #a8693a; }
-  .sm-otitle { font-weight: bold; text-transform: uppercase; color: #7a3e14; margin-bottom: 6px; font-size: 11px; }
-  .sm-crow { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
-  .sm-crow b { font-size: 13px; }
-  .sm-time { margin-left: auto; font-weight: bold; font-size: 15px; letter-spacing: 1px; color: #4a2812; }
-  .sm-bar { height: 14px; border: 2px solid #6b3a1c; background: #e3c890; margin-bottom: 6px;
+  .sm-body { padding: 12px 14px; overflow-y: auto; }
+  .sm-body::-webkit-scrollbar { width: 8px; } .sm-body::-webkit-scrollbar-thumb { background: var(--wood2); }
+  #statsPeriod { margin-bottom: 12px; }
+  .sm-office, .sm-card { border: 3px solid #b07a42; background: var(--parch2); padding: 10px 11px; margin-bottom: 12px;
+    box-shadow: inset 0 0 0 2px #fff8e4, 3px 3px 0 rgba(107,58,28,.28); }
+  .sm-office { background: #fbe9c2; border-color: #8a4e24; }
+  .sm-otitle { font-weight: bold; text-transform: uppercase; color: #6e3210; margin-bottom: 8px; font-size: 12px; letter-spacing: .5px; }
+  .sm-crow { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
+  .sm-crow b { font-size: 14px; }
+  .sm-time { margin-left: auto; font-weight: bold; font-size: 18px; letter-spacing: 1px; color: var(--ink); }
+  .sm-bar { height: 14px; border: 2px solid var(--wood); background: #e8cf98; margin-bottom: 8px;
     box-shadow: inset 2px 2px 0 #c9a76a; }
   .sm-bar i { display: block; height: 100%; background-color: var(--c);
     background-image: repeating-linear-gradient(90deg, rgba(255,255,255,.28) 0 2px, transparent 2px 8px, rgba(0,0,0,.22) 8px 10px);
     box-shadow: inset 0 -3px 0 rgba(0,0,0,.25), inset 0 2px 0 rgba(255,255,255,.35); transition: width .4s steps(8); }
-  .sm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 4px; }
-  .sm-cell { border: 2px solid #e0c08a; background: #fff3cf; padding: 3px 5px; display: flex; flex-direction: column; gap: 1px; }
-  .sm-cell span { font-size: 10px; color: #7a5a3a; }
-  .sm-cell b { font-size: 12px; }
-  .sm-hours { display: flex; align-items: flex-end; gap: 2px; height: 42px; margin-top: 7px; padding: 3px;
-    border: 2px solid #c99a55; background: #fff3cf; }
-  .sm-hours i { flex: 1; background: #d9a55f; box-shadow: inset 0 2px 0 #f0c890; min-width: 3px; }
+  .sm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(124px, 1fr)); gap: 6px; }
+  .sm-cell { border: 2px solid #d8b47a; background: #fffaea; padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; }
+  .sm-cell b { font-size: 16px; color: var(--ink); letter-spacing: .5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sm-cell span { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .3px; }
+  .sm-hours { display: flex; align-items: stretch; gap: 2px; height: 54px; margin-top: 10px; padding: 3px;
+    border: 2px solid #b07a42; background: #fffaea; }
+  .sm-hours .col { flex: 1; display: flex; align-items: flex-end; min-width: 3px; cursor: help; }
+  .sm-hours .col:hover { background: rgba(224,122,58,.14); }
+  .sm-hours i { display: block; width: 100%; background: #d9a55f; box-shadow: inset 0 2px 0 #f0c890; }
   .sm-hours i.pk { background: #e07a3a; box-shadow: inset 0 2px 0 #f6a06a; }
-  .sm-hlabels { display: flex; justify-content: space-between; font-size: 9px; color: #8a6a4a; padding: 0 3px; }
+  .sm-hlabels { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); padding: 2px 3px 0; }
+  #statsTip { position: absolute; z-index: 12; pointer-events: none; padding: 4px 7px; font-size: 11px; font-weight: bold; white-space: nowrap;
+    background: #fff6dc; color: var(--ink); border: 2px solid var(--wood); box-shadow: 2px 2px 0 rgba(0,0,0,.3); }
   .sm-foot { display: flex; align-items: center; gap: 4px; margin-top: 4px; }
-  #statsNote { flex: 1; font-size: 10px; color: #7a5a3a; }
+  #statsNote { flex: 1; font-size: 11px; color: var(--muted); }
   #statsNote.err { color: #9a2a1a; font-weight: bold; }
-
-  /* ---- v2.4: події, репліки, звук ---- */
-  .onote { font-size: 10px; color: #7a5a3a; min-height: 12px; margin-top: 3px; line-height: 1.25; }
-  .onote.err { color: #9a2a1a; }
-  .volrow { display: flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 11px; }
-  .volrow input[type=range] { flex: 1; min-width: 0; accent-color: #e07a3a; height: 14px; cursor: pointer; }
-  .volrow input[type=range]:disabled { opacity: .5; cursor: default; }
-  #sndVolV { width: 34px; text-align: right; font-weight: bold; }
 </style>
 </head>
 <body>
@@ -124,7 +155,7 @@
 <button id="mini" class="btn hidden" title="Відкрити панель (H)">🤖</button>
 <div id="panel">
   <div class="ph">
-    <span class="title">⚙ AI OFFICE <small>v2.4</small></span>
+    <span class="title">⚙ AI OFFICE <small>v2.5</small></span>
     <span id="conn" class="off" title="Стан локального трекера">● офлайн</span>
     <span id="winbtns">
       <button class="btn" id="wMin" title="Згорнути вікно">_</button>
@@ -132,7 +163,14 @@
     </span>
     <button class="btn" id="collapse" title="Сховати панель (H)">–</button>
   </div>
-  <div class="pb">
+  <div class="tabs" id="tabs" role="tablist">
+    <button class="tab on" data-tab="office" role="tab" title="Агенти, статистика, події">👥 Офіс</button>
+    <button class="tab" data-tab="design" role="tab" title="Редактор планування: меблі, підлога, стіни">🏗️ Дизайн</button>
+    <button class="tab" data-tab="world" role="tab" title="Сезон, погода, час доби, звук, інтеграції">⚙️ Світ і Звук</button>
+  </div>
+
+  <!-- ===== 👥 Офіс ===== -->
+  <div class="tab-pane pb active" data-pane="office">
     <div class="sec">Агенти</div>
     <div id="agents"></div>
     <div class="addrow">
@@ -140,18 +178,59 @@
       <input type="color" id="newColor" value="#e05a8a" title="Колір">
       <button class="btn" id="addAgent">+ Агент</button>
     </div>
-    <div class="seg statsrow">
+    <div class="sec">Офіс</div>
+    <div class="seg">
       <button class="btn" id="statsBtn" title="Час роботи, завдання й інструменти агентів: сьогодні / тиждень / весь час">📊 Статистика</button>
     </div>
-    <div class="seg statsrow">
+    <div class="seg row2">
       <button class="btn" id="eventBtn" title="Запустити випадкову подію: піца, вимкнення світла, злива з грозою, кава-брейк або натхнення">🎲 Подія</button>
       <button class="btn" id="dlgBtn" title="Перечитати dialogues.json (власні репліки) без перезапуску">↻ Репліки</button>
     </div>
     <div class="onote" id="officeNote"></div>
+  </div>
 
-    <div class="sec">Інтеграції</div>
-    <div id="integ"></div>
+  <!-- ===== 🏗️ Дизайн ===== -->
+  <div class="tab-pane pb" data-pane="design">
+    <div class="sec">Редактор планування</div>
+    <div class="seg"><button class="btn" id="edToggle" title="Показати тайлову сітку й перетягувати меблі мишею">🏗️ Увімкнути редактор</button></div>
+    <div class="onote" id="edNote"></div>
+    <div class="sec">Вибраний об'єкт</div>
+    <div class="ed-sel" id="edSel"></div>
+    <div class="seg">
+      <button class="btn" id="edRotate" title="Повернути / віддзеркалити (R)">⟳ Повернути</button>
+      <button class="btn" id="edVariant" title="Інший варіант (рослина, вікно, картина, постер)">✦ Варіант</button>
+      <button class="btn" id="edDelete" title="Видалити (Delete)">🗑 Видалити</button>
+    </div>
+    <div id="edAgentRow" class="hidden">
+      <div class="addrow row2"><span>Стіл агента:</span><select id="edAgent" title="Закріпити стіл за агентом"></select></div>
+      <div id="edDeskOwner"></div>
+    </div>
+    <div class="sec">Каталог</div>
+    <div class="ed-cat" id="edCatalog"></div>
+    <div class="sec">Підлога</div>
+    <div class="seg" id="edFloor">
+      <button class="btn" data-v="parquet">Паркет</button>
+      <button class="btn" data-v="laminate">Ламінат</button>
+      <button class="btn" data-v="carpet">Килим</button>
+      <button class="btn" data-v="stone">Плитка</button>
+    </div>
+    <div class="sec">Стіни</div>
+    <div class="seg" id="edWall">
+      <button class="btn" data-v="paper">Шпалери</button>
+      <button class="btn" data-v="wood">Дерево</button>
+      <button class="btn" data-v="brick">Цегла</button>
+    </div>
+    <div class="sec">Планування</div>
+    <div class="seg"><button class="btn" id="edReset" title="Повернути стандартне розташування меблів, підлогу й стіни">↺ Скинути до стандартного</button></div>
+    <div class="seg row2">
+      <button class="btn" id="edExport" title="Зберегти планування у JSON-файл">⬇ Експорт</button>
+      <button class="btn" id="edImport" title="Завантажити планування з JSON-файлу">⬆ Імпорт</button>
+    </div>
+    <input type="file" id="edFile" accept=".json,application/json" hidden>
+  </div>
 
+  <!-- ===== ⚙️ Світ і Звук ===== -->
+  <div class="tab-pane pb" data-pane="world">
     <div class="sec">Сезон</div>
     <div class="seg" id="season">
       <button class="btn" data-v="summer">☀ Літо</button>
@@ -168,9 +247,10 @@
 
     <div class="sec">Час доби</div>
     <div class="seg" id="tod">
-      <button class="btn" data-v="auto">Авто</button>
+      <button class="btn" data-v="auto" title="За годинником ПК">Авто</button>
+      <button class="btn" data-v="morning" title="Світанок">Ранок</button>
       <button class="btn" data-v="day">День</button>
-      <button class="btn" data-v="evening">Вечір</button>
+      <button class="btn" data-v="evening" title="Захід сонця">Вечір</button>
       <button class="btn" data-v="night">Ніч</button>
     </div>
 
@@ -181,8 +261,18 @@
     </div>
     <div class="volrow" title="Гучність"><span>🔈</span><input type="range" id="sndVol" min="0" max="100" step="5" value="60"><span id="sndVolV">60%</span></div>
 
-    <div class="hint">«Авто» — стан визначає трекер: точно — через hooks Claude Code / Gemini CLI та розширення браузера; приблизно (резерв) — за файлами ~/.claude і Enter/кліком у вікнах. Рядок «ШІ:» — фактичний стан і таймер завдання.
-      «Час доби: Авто» — за годинником ПК. Клавіша <b>H</b> ховає панель.</div>
+    <div class="sec">Інтеграції</div>
+    <div id="integ"></div>
+
+    <div class="seg row2"><button class="btn" id="helpBtn" title="Як працює трекінг і керування">? Підказка</button></div>
+    <div class="hint hidden" id="helpBox">
+      <p><b>Авто</b> — стан визначає трекер: точно — через hooks Claude Code / Gemini CLI та розширення браузера;
+        приблизно (резерв) — за файлами ~/.claude і Enter/кліком у вікнах.</p>
+      <p>Бейдж на картці — фактичний стан ШІ, ⏱ — таймер поточного завдання, тег — джерело даних.
+        Наведіть на інтеграцію, щоб побачити підказку з підключення (setup_integrations.bat).</p>
+      <p>«Час доби: Авто» — за годинником ПК. Клавіша <b>H</b> ховає панель.
+        У редакторі: <b>R</b> — повернути, <b>Del</b> — видалити, <b>Esc</b> — скасувати.</p>
+    </div>
   </div>
 </div>
 
@@ -204,10 +294,12 @@
         <button class="btn" id="statsCsv" title="Завантажити статистику (усі періоди) у CSV">⬇ CSV</button>
       </div>
     </div>
+    <div id="statsTip" class="hidden"></div>
   </div>
 </div>
 
 <script src="sound.js"></script>
+<script src="editor.js"></script>
 <script src="game.js"></script>
 </body>
 </html>

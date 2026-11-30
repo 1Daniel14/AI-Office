@@ -20,6 +20,13 @@
   v2.4: репліки — `parseDialogues()`/`linesFor()`/`chatFor()` з `dialogues.json` (вбудований фолбек `BUILTIN_DIALOGUES`);
   події — `startEvent()`/`triggerRandomEvent()`/`updateEvents()` (`officeEv`, `weatherNow()`, `blackoutK()`), лише для
   вільних персонажів, без впливу на `r.ai`/трекінг.
+  v2.5: панель — 3 вкладки (`setTab()`, лише CSS-класи `active`/`on`; id/`data-*` не змінювати), один бейдж стану
+  (`agentBadge()`); меблі — з планування (`layout`, `syncLayout()`/`applyLayout()`, малювання — `ART` + `drawItem()`
+  з трансформацією «рідного» спрайта); освітлення — ключові кадри `AMB_KEYS`, `stepAmbient()`, `pixelGlow()`;
+  редактор — `edit`, `editStartPlace()`/`editRotate()`/`editDelete()`/`importLayoutText()`.
+- `editor.js` (v2.5) — модель планування без DOM (`AIOfficeLayout`): каталог `TYPES`, `defaultLayout()` (= офіс v2.4),
+  `buildGrid()`/`reachMap()`/`validate()`/`canPlace()` — кожна зміна меблів мусить лишати досяжними крісла, каву,
+  диван, двері й вихід; збереження в `localStorage` (`ai-office-layout`). Завантажується перед `game.js`.
 - `sound.js` — звуковий рушій (Web Audio, процедурний синтез, без аудіофайлів): `AIOfficeSound.createSound()` →
   `Sound.play()`/`tick()`; налаштування в `localStorage` (`ai-office-sound`). Завантажується перед `game.js`.
 - `dialogues.json` — репліки персонажів для користувача (`GET /dialogues.json`: спершу файл поруч із `.exe`/`tracker.py`).
@@ -43,7 +50,7 @@
 - Сервер — тільки `127.0.0.1`; endpoint-и, що змінюють стан, захищені (токен / перевірка Origin і Host).
 - Зберігати сумісність API: `/api/status` (поле `working`), `/api/health`, `/api/activity`, `/api/heartbeat`, `/api/bye`, `/api/stats`.
 - Не змінювати без окремого запиту: зовнішність персонажів (з v2.3 — у стилі Stardew Valley), планування офісу, меблі, кота, діалоги, анімації,
-  погоду, події (v2.4), звуки, сценку «Звільнити» (ТЦК). Нові звуки — лише процедурні (Web Audio), без аудіофайлів. Без платних API нейромереж. Не погіршувати продуктивність.
+  погоду, події (v2.4), звуки, стандартне планування (`defaultLayout()`), сценку «Звільнити» (ТЦК). Нові звуки — лише процедурні (Web Audio), без аудіофайлів. Без платних API нейромереж. Не погіршувати продуктивність.
 - Не переписувати `game.js` / `tracker.py` повністю без технічної необхідності — точкові зміни.
 - Глобальні конфіги користувача (`~/.claude/settings.json`, `~/.gemini/settings.json`) змінювати лише через
   інсталятори з попереднім переглядом і резервною копією.
@@ -70,7 +77,8 @@ Python-тести: `tests/test_activity.py` (логіка, фіктивний г
 `tests/test_stats.py` (історія/агрегати/відновлення, фіктивний годинник), `tests/test_stats_api.py` (`/api/stats`),
 `tests/test_hybrid_23.py` (гібрид розширення + вікна, правила заголовків), `tests/test_recovery_24.py` (автопідхоплення,
 `/dialogues.json`). JS: `tests/js/v23.test.js` — стрімінг-детектор, зовнішність, анімації, кліки по коту/персонажах;
-`tests/js/v24.test.js` — репліки, події, звук. `game_harness.js` завантажує `sound.js` + `game.js`.
+`tests/js/v24.test.js` — репліки, події, звук; `tests/js/v25.test.js` — вкладки, планування, маршрути, освітлення.
+`game_harness.js` завантажує `sound.js` + `editor.js` + `game.js`.
 JS-тести: `tests/js/` — hooks, інсталятор, розширення, поведінка роботів (game.js у Node VM із заглушками canvas).
 
 ## Запуск

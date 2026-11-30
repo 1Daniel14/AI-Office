@@ -60,8 +60,8 @@ function loadGame() {
   };
   sandbox.window = sandbox;
   const ctx = vm.createContext(sandbox);
-  // v2.4: звуковий рушій завантажується перед game.js (як у index.html)
-  for (const f of ['sound.js', 'game.js']) {
+  // v2.4–2.5: звуковий рушій і модель планування завантажуються перед game.js (як у index.html)
+  for (const f of ['sound.js', 'editor.js', 'game.js']) {
     const src = fs.readFileSync(path.join(__dirname, '..', '..', f), 'utf8');
     vm.runInContext(src, ctx, { filename: f });
   }

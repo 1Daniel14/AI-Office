@@ -57,7 +57,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-__version__ = "2.4"
+__version__ = "2.5"
 IS_WIN = sys.platform == "win32"
 
 try:
