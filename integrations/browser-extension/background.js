@@ -9,7 +9,7 @@
  *    кілька вкладок можуть генерувати одночасно — це різні сесії;
  *  - закриття вкладки -> session_end (tabs.onRemoved), оновлення -> нова сесія,
  *    попередня сесія тієї ж вкладки закривається;
- *  - chrome.alarms кожні 30 с «опитує» кожну відому вкладку (tabs.sendMessage): content
+ *  - ext.alarms кожні 30 с «опитує» кожну відому вкладку (tabs.sendMessage): content
  *    script синхронно перевіряє сторінку й повертає стан. Так фонові вкладки, чиї
  *    таймери Chrome троттлить до 1/хв, і перезапуск service worker не губять сесію;
  *  - вкладка не відповідає (скрипт вивантажено) -> session_end;
@@ -19,6 +19,8 @@
  * Діагностика (сторінка налаштувань): стан генерації кожної вкладки, яка ознака
  * спрацювала (CSS-селектор), результат останнього надсилання. Без тексту розмов.
  */
+// Firefox: простір імен browser.* (проміси); Chrome/Edge: chrome.*
+const ext = globalThis.browser || globalThis.chrome;
 const DEFAULT_URL = 'http://127.0.0.1:8765';
 const PORTS = Array.from({ length: 11 }, (_, i) => 8765 + i);
 const TAB_KEY = 'tabSessions';
@@ -30,12 +32,12 @@ let queueTail = Promise.resolve();
 function serial(fn) { const p = queueTail.then(fn, fn); queueTail = p.catch(() => {}); return p; }
 
 async function cfg() {
-  const v = await chrome.storage.local.get(['url', 'token', 'urlManual']);
+  const v = await ext.storage.local.get(['url', 'token', 'urlManual']);
   return { url: (v.url || DEFAULT_URL).replace(/\/+$/, ''), token: v.token || '', manual: !!v.urlManual };
 }
 
 async function setStatus(ok, text) {
-  try { await chrome.storage.session.set({ status: { ok, text, at: Date.now() } }); } catch { /* ignore */ }
+  try { await ext.storage.session.set({ status: { ok, text, at: Date.now() } }); } catch { /* ignore */ }
 }
 
 async function health(url) {
@@ -56,7 +58,7 @@ async function discover() {
   for (const p of PORTS) {
     const u = `http://127.0.0.1:${p}`;
     if (u !== c.url && await health(u)) {
-      await chrome.storage.local.set({ url: u });
+      await ext.storage.local.set({ url: u });
       return u;
     }
   }
@@ -68,7 +70,7 @@ async function pair(url) {
   if (!res.ok) throw new Error('pair HTTP ' + res.status);
   const j = await res.json();
   if (!j.token) throw new Error('немає токена');
-  await chrome.storage.local.set({ token: j.token });
+  await ext.storage.local.set({ token: j.token });
   return j.token;
 }
 
@@ -83,7 +85,7 @@ async function post(payload, retry = true) {
       body: JSON.stringify(payload),
     });
     if (res.status === 401 && retry) {           // токен змінився (новий профіль трекера)
-      await chrome.storage.local.remove('token');
+      await ext.storage.local.remove('token');
       return post(payload, false);
     }
     await setStatus(res.ok, res.ok ? 'підключено' : 'HTTP ' + res.status);
@@ -97,10 +99,10 @@ async function post(payload, retry = true) {
 }
 
 async function getMap(key) {
-  try { return (await chrome.storage.session.get(key))[key] || {}; } catch { return {}; }
+  try { return (await ext.storage.session.get(key))[key] || {}; } catch { return {}; }
 }
 async function setMap(key, m) {
-  try { await chrome.storage.session.set({ [key]: m }); } catch { /* ignore */ }
+  try { await ext.storage.session.set({ [key]: m }); } catch { /* ignore */ }
 }
 
 /** Діагностика вкладки (без тексту розмов): сайт, стан, ознака, результат надсилання. */
@@ -148,8 +150,8 @@ async function forward(tabId, msg) {
   return result;
 }
 
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (!msg || sender.id !== chrome.runtime.id) return;
+ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || sender.id !== ext.runtime.id) return;
   if (msg.kind === 'aio-event') {
     if (!sender.tab || !ALLOWED.has(msg.event) || !AGENTS.has(msg.agent) || !SID_RE.test(msg.session_id || '')) return;
     serial(() => forward(sender.tab.id, msg)).then(r => { try { sendResponse(r); } catch { /* ignore */ } });
@@ -163,7 +165,7 @@ async function probeAll() {
   for (const [tabIdStr, s] of Object.entries(map)) {
     const tabId = Number(tabIdStr);
     let r = null;
-    try { r = await chrome.tabs.sendMessage(tabId, { kind: 'aio-probe' }); } catch { r = null; }
+    try { r = await ext.tabs.sendMessage(tabId, { kind: 'aio-probe' }); } catch { r = null; }
     if (!r || r.session_id !== s.session_id) {
       // вкладку закрито, скрипт вивантажено або сторінка вже має нову сесію
       if (!r) {
@@ -178,14 +180,14 @@ async function probeAll() {
 }
 
 function ensureAlarm() {
-  chrome.alarms.get(PROBE_ALARM).then(a => { if (!a) chrome.alarms.create(PROBE_ALARM, { periodInMinutes: 0.5 }); }).catch(() => {});
+  ext.alarms.get(PROBE_ALARM).then(a => { if (!a) ext.alarms.create(PROBE_ALARM, { periodInMinutes: 0.5 }); }).catch(() => {});
 }
-chrome.alarms.onAlarm.addListener(a => { if (a.name === PROBE_ALARM) serial(probeAll); });
-chrome.runtime.onInstalled.addListener(ensureAlarm);
-chrome.runtime.onStartup.addListener(ensureAlarm);
+ext.alarms.onAlarm.addListener(a => { if (a.name === PROBE_ALARM) serial(probeAll); });
+ext.runtime.onInstalled.addListener(ensureAlarm);
+ext.runtime.onStartup.addListener(ensureAlarm);
 ensureAlarm();
 
-chrome.tabs.onRemoved.addListener(tabId => serial(async () => {
+ext.tabs.onRemoved.addListener(tabId => serial(async () => {
   const map = await getMap(TAB_KEY);
   const s = map[tabId];
   if (!s) return;
@@ -195,4 +197,4 @@ chrome.tabs.onRemoved.addListener(tabId => serial(async () => {
   await post({ event: 'session_end', agent: s.agent, session_id: s.session_id, source: 'browser', detail: 'вкладку закрито' });
 }));
 
-chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
+ext.action.onClicked.addListener(() => ext.runtime.openOptionsPage());

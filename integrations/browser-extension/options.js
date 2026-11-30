@@ -1,6 +1,20 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const DEF_URL = 'http://127.0.0.1:8765';
+// Firefox: browser.* (проміси); Chrome/Edge: chrome.*
+const ext = globalThis.browser || globalThis.chrome;
+const HOSTS = ['http://127.0.0.1/*', 'http://localhost/*'];
+
+/** Firefox (до 127) не надає host_permissions MV3 під час встановлення — запитуємо за кліком.
+ *  Викликати синхронно в обробнику кліку (до будь-якого await), інакше Firefox відхилить запит.
+ *  У Chrome/Edge дозволи вже надані — проміс одразу повертає true без діалогу. */
+function requestHosts() {
+  const has = () => ext.permissions.contains({ origins: HOSTS }).catch(() => false);
+  let req;
+  try { req = ext.permissions.request({ origins: HOSTS }).catch(() => false); } catch { req = Promise.resolve(false); }
+  // запит без жесту (або відхилений) — достатньо, якщо дозвіл уже надано раніше
+  return req.then(granted => granted || has());
+}
 
 function show(ok, text) {
   const s = $('status');
@@ -10,7 +24,7 @@ function show(ok, text) {
 const base = () => ($('url').value.trim() || DEF_URL).replace(/\/+$/, '');
 
 async function load() {
-  const v = await chrome.storage.local.get(['url', 'token', 'debug']);
+  const v = await ext.storage.local.get(['url', 'token', 'debug']);
   $('url').value = v.url || DEF_URL;
   $('token').value = v.token || '';
   $('debug').checked = !!v.debug;
@@ -25,7 +39,7 @@ function cell(text, cls) {
 }
 
 async function refresh() {
-  const { status: st, diag } = await chrome.storage.session.get(['status', 'diag']);
+  const { status: st, diag } = await ext.storage.session.get(['status', 'diag']);
   if (st) show(st.ok, `${st.text} (${new Date(st.at).toLocaleTimeString()})`);
   else if (!$('status').dataset.manual) show(false, 'ще не було подій');
   const body = $('diag');
@@ -49,13 +63,15 @@ async function refresh() {
 }
 
 $('save').onclick = async () => {
-  await chrome.storage.local.set({ url: base(), urlManual: base() !== DEF_URL, token: $('token').value.trim() });
+  await ext.storage.local.set({ url: base(), urlManual: base() !== DEF_URL, token: $('token').value.trim() });
   $('status').dataset.manual = '1';
   show(true, 'збережено');
 };
-$('debug').onchange = () => chrome.storage.local.set({ debug: $('debug').checked });
+$('debug').onchange = () => ext.storage.local.set({ debug: $('debug').checked });
 $('pair').onclick = async () => {
+  const granted = requestHosts();     // синхронно, у межах жесту користувача
   $('status').dataset.manual = '1';
+  if (!await granted) { show(false, 'немає дозволу на доступ до 127.0.0.1 — дозвольте його в діалозі браузера'); return; }
   const tryPair = async url => {
     const res = await fetch(url + '/api/pair', { method: 'POST' });
     const j = await res.json();
@@ -67,12 +83,14 @@ $('pair').onclick = async () => {
     try { j = await tryPair(u); url = u; break; } catch (e) { lastErr = e; }
   }
   if (!j) { show(false, 'не вдалося: ' + (lastErr && lastErr.message) + ' — чи запущено AI Office?'); return; }
-  await chrome.storage.local.set({ url, token: j.token });
+  await ext.storage.local.set({ url, token: j.token });
   $('url').value = url; $('token').value = j.token;
   show(true, `підключено до AI Office v${j.version} (${url})`);
 };
 $('check').onclick = async () => {
+  const granted = requestHosts();
   $('status').dataset.manual = '1';
+  await granted;
   try {
     const res = await fetch(base() + '/api/health');
     const j = await res.json();

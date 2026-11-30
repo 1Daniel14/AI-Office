@@ -1,5 +1,20 @@
 # Історія змін AI Office
 
+## Не випущено — сумісність розширення з Firefox
+
+- `manifest.json`: `browser_specific_settings.gecko` (`id: ai-office-tracker@local`, `strict_min_version: 121.0`) —
+  стабільний id потрібен Firefox для `storage.local`; `background.scripts` поруч із `service_worker`
+  (Firefox не підтримує service worker у розширеннях). `minimum_chrome_version` → 121 (старіші Chrome
+  відхиляють `background.scripts` у MV3).
+- `background.js`, `content.js`, `options.js`: простір імен `browser.*` у Firefox, `chrome.*` у Chromium.
+- `options.js`: «Підключитися автоматично» / «Перевірити зв'язок» запитують доступ до `127.0.0.1`/`localhost`
+  (Firefox < 127 не надає host_permissions під час встановлення); якщо дозвіл уже є — без діалогу.
+- Інструкція для Firefox (`about:debugging#/runtime/this-firefox` → «Завантажити тимчасовий додаток») у
+  `integrations/setup.js` і `integrations/browser-extension/README.md`; майстер знаходить Firefox.
+- Перевірено вручну у Firefox 161 (headless, WebDriver BiDi, ізольований трекер): встановлення без помилок,
+  сторінка налаштувань, автопейринг, `storage.local`/`storage.session`, `alarms`, надсилання подій фоновим
+  скриптом. Content script на сайтах у Firefox автоматично не перевірявся.
+
 ## 2.1.1 — Stability & Integration Update (2026-11-30)
 
 ### Знайдені й виправлені баги (кожен покрито регресійним тестом)

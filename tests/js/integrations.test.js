@@ -150,3 +150,19 @@ test('manifest розширення: MV3, лише потрібні дозвол
   assert.ok(!m.permissions.includes('cookies') && !m.permissions.includes('tabs'));
   assert.ok(m.host_permissions.every(h => h.startsWith('http://127.0.0.1') || h.startsWith('http://localhost')));
 });
+
+test('manifest розширення: сумісність із Firefox MV3', () => {
+  const dir = path.join(ROOT, 'integrations/browser-extension');
+  const m = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+  assert.equal(m.browser_specific_settings.gecko.id, 'ai-office-tracker@local');
+  assert.equal(m.browser_specific_settings.gecko.strict_min_version, '121.0');
+  // Chrome/Edge — service worker, Firefox — background.scripts (той самий файл)
+  assert.equal(m.background.service_worker, 'background.js');
+  assert.deepEqual(m.background.scripts, ['background.js']);
+  assert.ok(Number(m.minimum_chrome_version) >= 121, 'Chrome < 121 не приймає background.scripts у MV3');
+  for (const file of ['background.js', 'content.js', 'options.js']) {
+    const src = fs.readFileSync(path.join(dir, file), 'utf8');
+    assert.ok(src.includes('const ext = globalThis.browser || globalThis.chrome;'), file);
+    assert.doesNotMatch(src, /\bchrome\.(storage|runtime|alarms|tabs|action|permissions)\b/, file);
+  }
+});

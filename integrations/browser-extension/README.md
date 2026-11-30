@@ -23,6 +23,26 @@ Content script лише перевіряє наявність елементів
    Якщо не вийшло — вставте вміст `%LOCALAPPDATA%\AI-Office\api_token` у поле «Токен» → «Зберегти».
 5. Перезавантажте вкладки ChatGPT / Gemini / Claude.
 
+## Встановлення (Firefox 121+)
+
+1. Запустіть AI Office.
+2. Відкрийте `about:debugging#/runtime/this-firefox`.
+3. **Завантажити тимчасовий додаток…** → оберіть файл `integrations\browser-extension\manifest.json`.
+4. Відкрийте налаштування розширення (іконка на панелі або «Параметри» в `about:addons`) →
+   **Підключитися автоматично** і дозвольте доступ до `127.0.0.1`/`localhost`, якщо Firefox запитає.
+5. Firefox 121–126: в `about:addons` → AI Office → **Дозволи** увімкніть доступ до chatgpt.com,
+   gemini.google.com і claude.ai (з Firefox 127 вони надаються під час встановлення).
+6. Перезавантажте вкладки ChatGPT / Gemini / Claude.
+
+> Тимчасовий додаток Firefox вивантажується після перезапуску браузера — його треба завантажити знову.
+> Ідентифікатор `ai-office-tracker@local` (`browser_specific_settings.gecko`) потрібен, щоб
+> `storage.local` (токен і адреса трекера) зберігався між завантаженнями.
+
+**Сумісність:** один і той самий `manifest.json` працює в Chrome/Edge 121+ (`background.service_worker`)
+і Firefox 121+ (`background.scripts` — Firefox не підтримує service worker у розширеннях). Скрипти
+використовують `browser.*` у Firefox і `chrome.*` у Chromium. Автоматичні e2e-тести — лише в Edge/Chrome;
+у Firefox розширення поки **не перевірене** автоматично.
+
 ## Як працює
 
 - `adapters.js` — адаптер для кожного сайту: селектори + запасна евристика «кнопка Stop/Зупинити у полі вводу».

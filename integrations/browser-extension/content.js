@@ -36,18 +36,20 @@
 
   const A = globalThis.AIO_ADAPTERS;
   const adapter = A && A.forHost(location.hostname);
-  if (!adapter || typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.id) return;
+  // Firefox: browser.* (проміси); Chrome/Edge: chrome.*
+  const ext = globalThis.browser || globalThis.chrome;
+  if (!adapter || !ext || !ext.runtime || !ext.runtime.id) return;
 
   const sessionId = `${adapter.id}-${crypto.randomUUID()}`;
   const deb = createDebouncer();
   let debug = false, dead = false, lastRule = null, timer = 0;
 
-  try { chrome.storage.local.get('debug').then(v => { debug = !!v.debug; }).catch(() => {}); } catch { /* ignore */ }
+  try { ext.storage.local.get('debug').then(v => { debug = !!v.debug; }).catch(() => {}); } catch { /* ignore */ }
 
   function send(event, extra) {
     if (dead) return;
     try {
-      chrome.runtime.sendMessage(Object.assign({
+      ext.runtime.sendMessage(Object.assign({
         kind: 'aio-event', event, agent: adapter.agent, site: adapter.id, session_id: sessionId, ts: Date.now(),
       }, extra || {})).catch(() => {});
     } catch {
@@ -79,8 +81,8 @@
   const hb = setInterval(() => send('heartbeat', { busy: deb.busy, rule: lastRule }), HEARTBEAT_MS);
 
   // Опитування від service worker: синхронна перевірка сторінки (не залежить від троттлінгу таймерів)
-  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-    if (dead || !msg || msg.kind !== 'aio-probe' || sender.id !== chrome.runtime.id) return;
+  ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (dead || !msg || msg.kind !== 'aio-probe' || sender.id !== ext.runtime.id) return;
     const r = A.detect(adapter, document);
     lastRule = r.rule;
     const change = deb.feed(r.busy, Date.now());
