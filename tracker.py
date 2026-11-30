@@ -3,19 +3,28 @@
 """
 AI OFFICE — локальний трекер активності ШІ-агентів + сервер для симулятора.
 
-Що робить:
-  * CLAUDE  — кожні 2 с шукає найсвіжіший mtime файлів у ~/.claude/.
-              Якщо щось змінилося за останні 10 с -> WORKING.
-  * GEMINI / GPT — стежить за активним вікном Windows (pygetwindow + psutil).
-              Якщо у фокусі вікно Gemini / ChatGPT (за заголовком або процесом
-              ChatGPT.exe) і користувач натискає Enter або клікає мишкою в межах
-              цього вікна (pynput) -> WORKING мінімум на 20 с; кожна нова дія
-              оновлює таймер.
-  * HTTP:
-      GET  /api/status            — стан усіх агентів (JSON)
+Що робить (v2.1, див. activity.py):
+  * ТОЧНІ джерела (exact) — явні події життєвого циклу через POST /api/event:
+      - Claude Code hooks   (integrations/claude/)
+      - Gemini CLI hooks    (integrations/gemini/)
+      - браузерне розширення ChatGPT / Gemini / Claude (integrations/browser-extension/)
+    Агент працює, доки хоч одна його сесія має активне завдання; живучість
+    сесії перевіряється за PID процесу-власника / heartbeat / давністю подій.
+  * ПРИБЛИЗНІ джерела (estimated, резерв) — вмикаються лише коли точних немає:
+      - CLAUDE: найсвіжіший mtime файлів у ~/.claude/ (10 с);
+      - GEMINI / GPT: Enter/клік у вікні Gemini / ChatGPT (20 с);
+      - POST/GET /api/activity (старий API).
+  * HTTP (лише 127.0.0.1):
+      GET  /api/status            — стан усіх агентів (JSON, поле working збережено)
+      GET  /api/health            — перевірка живучості
+      POST /api/event             — подія сесії (потрібен токен, див. api_token)
       POST /api/activity          — {"agent": "GEMINI", "hold": 20, "detail": "..."}
-      GET  /api/activity?agent=X  — те саме для простих клієнтів/розширень
+      GET  /api/activity?agent=X  — те саме для простих клієнтів
+      POST /api/pair              — видає токен розширенню браузера
+      POST /api/heartbeat, /api/bye — життєвий цикл вікна симулятора
       GET  /                      — сам симулятор (index.html, game.js)
+  * Захист: перевірка Host (DNS rebinding), запити з чужих сайтів (Origin /
+    Sec-Fetch-Site) не можуть змінювати стан; /api/event — лише з токеном.
   * Відкриває симулятор у чистому вікні Edge/Chrome (--app) і завершується,
     коли вікно закрито (heartbeat /api/heartbeat кожні 3 с).
 
@@ -23,15 +32,18 @@ AI OFFICE — локальний трекер активності ШІ-аген
 усе працює тільки на 127.0.0.1.
 
 Запуск:  python tracker.py  [--port 8765] [--window auto|app|browser|none]
+         --window none (або --headless) — лише фоновий трекер без вікна.
 """
 from __future__ import annotations
 
 import argparse
 import ctypes
+import hmac
 import json
 import os
 import queue
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -42,7 +54,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-__version__ = "2.0"
+__version__ = "2.1"
 IS_WIN = sys.platform == "win32"
 
 try:
@@ -57,6 +69,8 @@ try:
     from pynput import keyboard as kb, mouse as ms
 except Exception:
     kb = ms = None
+
+import activity as act
 
 FROZEN = getattr(sys, "frozen", False)
 # Ресурси (index.html, game.js): усередині .exe — у тимчасовій папці PyInstaller (sys._MEIPASS)
@@ -92,16 +106,26 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 DEFAULT_PORT = 8765
-CLAUDE_HOLD = 10.0      # с: активність файлів ~/.claude
-APP_HOLD = 20.0         # с: мінімальний WORKING після Enter/кліку
+# Таймери нижче стосуються лише РЕЗЕРВНИХ (приблизних) джерел; точні сесії живуть,
+# доки не прийде task_end/session_end або не помре процес-власник (див. activity.py).
+CLAUDE_HOLD = 10.0      # с: активність файлів ~/.claude (резерв)
+APP_HOLD = 20.0         # с: мінімальний WORKING після Enter/кліку (резерв)
+LIVENESS_POLL = 2.0     # с: перевірка життєздатності сесій
+MAX_BODY = 8192
 CLAUDE_POLL = 2.0       # с: період сканування ~/.claude
 FOCUS_POLL = 0.5        # с: період опитування активного вікна
 SKIP_DIRS = {"plugins", "node_modules", ".git", "statsig", "local", "cache", "__pycache__"}
 MAX_SCAN_FILES = 60000
 STATIC_EXT = {".html", ".js", ".css", ".png", ".ico", ".svg", ".json", ".woff", ".woff2"}
 
-ALIASES = {"CHATGPT": "GPT", "OPENAI": "GPT", "CLAUDE CODE": "CLAUDE", "CLAUDE-CODE": "CLAUDE", "BARD": "GEMINI"}
-NAME_RE = re.compile(r"^[A-Z0-9_\- ]{1,16}$")
+normalize_name = act.normalize_name
+
+# Процеси-власники hook-скриптів: щоб після аварії Claude/Gemini персонаж не працював вічно
+OWNER_RULES = {
+    "claude-hooks": (re.compile(r"^claude(\.exe)?$", re.I), re.compile(r"claude", re.I)),
+    "gemini-hooks": (re.compile(r"^gemini(\.exe)?$", re.I), re.compile(r"gemini", re.I)),
+}
+NODE_NAMES = {"node", "node.exe", "bun", "bun.exe"}
 
 # Правила розпізнавання вікон: (агент, regex заголовка, імена процесів)
 WINDOW_RULES = [
@@ -259,55 +283,86 @@ def newest_mtime(root: Path) -> tuple[float, str]:
 
 
 # ---------------------------------------------------------------- стан -------
-class Agent:
-    def __init__(self, name: str, hold: float, source: str):
-        self.name, self.hold, self.source = name, hold, source
-        self.last = 0.0
-        self.detail = ""
-        self.working = False  # для логування переходів
-
-    def touch(self, ts: float | None = None, detail: str = "", hold: float | None = None) -> None:
-        ts = time.time() if ts is None else ts
-        if ts > self.last:
-            self.last = ts
-        if hold:
-            self.hold = hold
-        if detail:
-            self.detail = detail
-
-    def snapshot(self, now: float) -> dict:
-        age = (now - self.last) if self.last else None
-        working = age is not None and age < self.hold
-        return {
-            "working": working,
-            "state": "WORKING" if working else "IDLE",
-            "last_activity": self.last or None,
-            "seconds_ago": round(max(age, 0.0), 1) if age is not None else None,
-            "seconds_left": round(max(0.0, self.hold - age), 1) if working else 0,
-            "hold": self.hold,
-            "source": self.source,
-            "detail": self.detail,
-        }
-
-
-def normalize_name(name) -> str | None:
-    if not isinstance(name, str):
+def pid_alive(pid: int, ctime: float | None) -> bool | None:
+    """True — процес живий (і це той самий процес), False — помер, None — невідомо."""
+    if psutil is None:
         return None
-    n = " ".join(name.strip().upper().split())
-    n = ALIASES.get(n, n)
-    return n if NAME_RE.match(n) else None
+    try:
+        p = psutil.Process(pid)
+        if ctime is not None and abs(p.create_time() - ctime) > 1.0:
+            return False          # PID перевикористано іншим процесом
+        return p.is_running() and p.status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return False
+    except Exception:
+        return None
+
+
+def file_mtime(path: str) -> float | None:
+    try:
+        return os.stat(path).st_mtime
+    except OSError:
+        return None
+
+
+def resolve_owner(source: str, hook_pid) -> tuple[int, float] | None:
+    """Знаходить серед предків hook-процесу сам Claude Code / Gemini CLI."""
+    rule = OWNER_RULES.get(source)
+    if rule is None or psutil is None or not isinstance(hook_pid, int) or hook_pid <= 0:
+        return None
+    name_rx, cmd_rx = rule
+    try:
+        chain = psutil.Process(hook_pid).parents()
+    except Exception:
+        return None
+    for p in chain[:8]:
+        try:
+            name = p.name()
+            if name_rx.match(name):
+                return p.pid, p.create_time()
+            if name.lower() in NODE_NAMES and any(cmd_rx.search(c) for c in p.cmdline()[1:3]):
+                return p.pid, p.create_time()
+        except Exception:
+            continue
+    return None
+
+
+class TokenStore:
+    """Секрет для endpoint-ів, що змінюють стан. Зберігається у %LOCALAPPDATA%/AI-Office/api_token."""
+
+    def __init__(self, folder: Path):
+        self.path = folder / "api_token"
+        self.value = ""
+        try:
+            if self.path.is_file():
+                self.value = self.path.read_text(encoding="utf-8").strip()
+        except OSError:
+            pass
+        if len(self.value) < 16:
+            self.value = secrets.token_urlsafe(24)
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                self.path.write_text(self.value, encoding="utf-8")
+            except OSError as exc:
+                print(f"[{now_str()}] Не вдалося зберегти токен ({exc}) — він діятиме до перезапуску.")
+
+    def check(self, candidate) -> bool:
+        return isinstance(candidate, str) and bool(candidate) and hmac.compare_digest(candidate, self.value)
 
 
 class Tracker:
-    def __init__(self, claude_dir: Path, verbose: bool = True):
+    def __init__(self, claude_dir: Path, verbose: bool = True, token_dir: Path | None = None,
+                 fallback: bool = True):
         self.claude_dir = claude_dir
         self.verbose = verbose
-        self.lock = threading.Lock()
-        self.agents: dict[str, Agent] = {
-            "CLAUDE": Agent("CLAUDE", CLAUDE_HOLD, "files"),
-            "GEMINI": Agent("GEMINI", APP_HOLD, "window"),
-            "GPT": Agent("GPT", APP_HOLD, "window"),
-        }
+        self.fallback = fallback      # резервні (приблизні) джерела: файли ~/.claude, вікна
+        self.lock = threading.Lock()  # захищає active / sources_seen; моделлю керує її власний lock
+        self.model = act.ActivityModel(pid_alive=pid_alive, file_mtime=file_mtime)
+        self.model.set_available("CLAUDE", "files", CLAUDE_HOLD, fallback and claude_dir.is_dir())
+        for n in ("GEMINI", "GPT"):
+            self.model.set_available(n, "window", APP_HOLD, fallback and IS_WIN and kb is not None)
+        self.token = TokenStore(token_dir or DATA_DIR)
+        self.sources_seen: dict[str, float] = {}
         self.active: dict = {"title": "", "process": "", "agent": None}
         self.events: queue.Queue = queue.Queue(maxsize=256)
         self.stop = threading.Event()
@@ -323,38 +378,51 @@ class Tracker:
         }
 
     # --- API ---
-    def touch(self, name, ts: float | None = None, detail: str = "", hold=None) -> str | None:
-        n = normalize_name(name)
-        if not n:
-            return None
+    def touch(self, name, ts: float | None = None, detail: str = "", hold=None, source: str = "api") -> str | None:
+        """Приблизна активність (старий /api/activity, вікна, файли)."""
         try:
             hold = float(hold) if hold is not None else None
             if hold is not None:
                 hold = min(max(hold, 1.0), 600.0)
         except (TypeError, ValueError):
             hold = None
-        with self.lock:
-            a = self.agents.get(n)
-            if a is None:
-                if len(self.agents) >= 32:
-                    return None
-                a = self.agents[n] = Agent(n, hold or APP_HOLD, "api")
-            a.touch(ts, detail, hold if a.source == "api" else None)
-        return n
+        return self.model.touch_estimated(name, source, ts, detail, hold, default_hold=APP_HOLD)
 
-    def status(self) -> dict:
-        now = time.time()
+    def event(self, data: dict) -> dict:
+        """Точна подія життєвого циклу (POST /api/event). Кидає act.EventError."""
+        if not isinstance(data, dict):
+            raise act.EventError("очікується JSON-об'єкт")
+        data = dict(data)
+        source = data.get("source")
+        hook_pid = data.pop("hook_pid", None)
+        if data.get("pid") is None and source in OWNER_RULES and hook_pid is not None:
+            owner = resolve_owner(source, hook_pid)   # поза lock: psutil може бути повільним
+            if owner:
+                data["pid"], data["pid_ctime"] = owner
+        res = self.model.apply_event(data)
         with self.lock:
-            agents = {k: a.snapshot(now) for k, a in self.agents.items()}
-            active = dict(self.active)
-        return {"agents": agents, "active_window": active, "features": self.features,
-                "server_time": now, "uptime": round(now - self.started, 1)}
+            self.sources_seen[str(source or "event-api")] = time.time()
+        return res
+
+    def status(self, private: bool = True) -> dict:
+        now = time.time()
+        agents = self.model.snapshot()
+        with self.lock:
+            active = dict(self.active) if private else {"agent": self.active.get("agent")}
+            seen = {k: round(now - v, 1) for k, v in self.sources_seen.items()}
+        out = {"version": __version__, "agents": agents, "active_window": active, "features": self.features,
+               "integrations": seen, "server_time": now, "uptime": round(now - self.started, 1)}
+        if private:
+            out["sessions"] = self.model.session_list()
+        return out
 
     # --- потоки ---
     def start(self) -> None:
         set_dpi_aware()
-        threading.Thread(target=self._claude_loop, name="claude-watch", daemon=True).start()
-        if IS_WIN:
+        threading.Thread(target=self._liveness_loop, name="liveness", daemon=True).start()
+        if self.fallback:
+            threading.Thread(target=self._claude_loop, name="claude-watch", daemon=True).start()
+        if IS_WIN and self.fallback:
             threading.Thread(target=self._focus_loop, name="focus-watch", daemon=True).start()
             threading.Thread(target=self._event_loop, name="input-events", daemon=True).start()
             if kb is not None and ms is not None:
@@ -362,16 +430,26 @@ class Tracker:
                 ms.Listener(on_click=self._on_click, daemon=True).start()
         threading.Thread(target=self._log_loop, name="log", daemon=True).start()
 
+    def _liveness_loop(self) -> None:
+        while not self.stop.wait(LIVENESS_POLL):
+            try:
+                self.model.check_liveness()
+            except Exception as exc:
+                if self.verbose:
+                    print(f"[{now_str()}] помилка перевірки сесій: {exc}")
+
     def _claude_loop(self) -> None:
+        """Резервний приблизний метод: зміни файлів у ~/.claude (ігнорується, коли працюють hooks)."""
+        last_seen = 0.0
         while not self.stop.is_set():
             if self.claude_dir.is_dir():
-                self.features["claude_files"] = True
+                if not self.features["claude_files"]:
+                    self.features["claude_files"] = True
+                    self.model.set_available("CLAUDE", "files", CLAUDE_HOLD, True)
                 ts, rel = newest_mtime(self.claude_dir)
-                if ts:
-                    with self.lock:
-                        a = self.agents["CLAUDE"]
-                        if ts > a.last:
-                            a.last, a.detail = ts, rel
+                if ts and ts > last_seen:
+                    last_seen = ts
+                    self.touch("CLAUDE", ts, rel, source="files")
             self.stop.wait(CLAUDE_POLL)
 
     def _focus_loop(self) -> None:
@@ -419,30 +497,30 @@ class Tracker:
                 agent = classify(info)
                 if agent:
                     title = (info.get("title") or "")[:40]
-                    self.touch(agent, ts, detail=f"{'Enter' if kind == 'enter' else 'клік'} · {title}")
+                    self.touch(agent, ts, detail=f"{'Enter' if kind == 'enter' else 'клік'} · {title}", source="window")
             except Exception as exc:
                 if self.verbose:
                     print(f"[{now_str()}] помилка обробки події: {exc}")
 
     def _log_loop(self) -> None:
         while not self.stop.is_set():
-            now = time.time()
-            with self.lock:
-                changes = []
-                for a in self.agents.values():
-                    w = a.snapshot(now)["working"]
-                    if w != a.working:
-                        a.working = w
-                        changes.append((a.name, w, a.detail))
+            self.model.snapshot()          # фіксує переходи станів навіть без відкритого вікна
+            lines = self.model.drain_log()
             if self.verbose:
-                for name, w, detail in changes:
-                    state = "WORKING" if w else "IDLE"
-                    print(f"[{now_str()}] {name:<7} -> {state}" + (f"   ({detail})" if w and detail else ""))
+                for line in lines:
+                    print(f"[{now_str()}] {line}")
             self.stop.wait(1.0)
 
 
 # ---------------------------------------------------------------- HTTP -------
-def make_handler(tracker: Tracker):
+ALLOW_ANY_HOST = False   # True вимикає перевірку Host (захист від DNS rebinding) — не рекомендовано
+
+
+def make_handler(tracker: Tracker, port: int = DEFAULT_PORT):
+    own_hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+    own_origins = {f"http://{h}" for h in own_hosts}
+    ext_prefixes = ("chrome-extension://", "moz-extension://", "safari-web-extension://")
+
     class Handler(SimpleHTTPRequestHandler):
         server_version = f"AIOffice/{__version__}"
 
@@ -456,43 +534,89 @@ def make_handler(tracker: Tracker):
             self.send_header("Cache-Control", "no-store")
             super().end_headers()
 
+        # --- хто питає ---
+        def _origin_kind(self) -> str:
+            """self | extension | null | local (без Origin: curl, hook-скрипти) | foreign (чужий сайт)."""
+            origin = self.headers.get("Origin")
+            if origin:
+                if origin in own_origins:
+                    return "self"
+                if origin.startswith(ext_prefixes):
+                    return "extension"
+                if origin == "null":
+                    return "null"
+                return "foreign"
+            if (self.headers.get("Sec-Fetch-Site") or "").lower() in ("cross-site", "same-site"):
+                return "foreign"
+            return "local"
+
+        def _host_ok(self) -> bool:
+            # захист від DNS rebinding: приймаємо лише власне ім'я хоста
+            host = (self.headers.get("Host") or "").lower()
+            return host in own_hosts or (ALLOW_ANY_HOST and bool(host))
+
+        def _token_ok(self, data: dict | None = None) -> bool:
+            cand = self.headers.get("X-AI-Office-Token")
+            auth = self.headers.get("Authorization") or ""
+            if not cand and auth.lower().startswith("bearer "):
+                cand = auth[7:].strip()
+            if not cand and isinstance(data, dict):
+                cand = data.get("token")
+            return tracker.token.check(cand)
+
         def _cors(self):
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type")
-            self.send_header("Access-Control-Allow-Private-Network", "true")
+            origin = self.headers.get("Origin")
+            if origin and self._origin_kind() in ("self", "extension", "null"):
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Vary", "Origin")
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+                self.send_header("Access-Control-Allow-Headers", "Content-Type, X-AI-Office-Token, Authorization")
 
         def _json(self, code: int, obj) -> None:
             body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
             self._cors()
             self.end_headers()
             self.wfile.write(body)
 
+        def _deny(self, code: int = 403, msg: str = "заборонено") -> None:
+            return self._json(code, {"ok": False, "error": msg})
+
         def do_OPTIONS(self):
+            if not self._host_ok():
+                return self._deny(421, "невідомий Host")
             self.send_response(204)
             self._cors()
             self.end_headers()
 
         def _activity(self, data: dict) -> None:
+            # старий API: без токена — лише локальні програми / сам симулятор / розширення
+            if not (self._token_ok(data) or self._origin_kind() in ("self", "local", "extension")):
+                return self._deny(403, "запити з веб-сторінок без токена заборонені")
             detail = str(data.get("detail") or "розширення")[:60]
-            name = tracker.touch(data.get("agent"), detail=detail, hold=data.get("hold"))
+            name = tracker.touch(data.get("agent"), detail=detail, hold=data.get("hold"), source="api")
             if not name:
                 return self._json(400, {"ok": False, "error": "agent: очікується ім'я 1-16 символів [A-Z0-9_- ]"})
-            return self._json(200, {"ok": True, "agent": name, "status": tracker.status()["agents"][name]})
+            return self._json(200, {"ok": True, "agent": name, "status": tracker.status(False)["agents"][name]})
 
         def do_GET(self):
             url = urlparse(self.path)
-            if url.path == "/api/status":
-                return self._json(200, tracker.status())
-            if url.path == "/api/health":
-                return self._json(200, {"ok": True})
-            if url.path == "/api/activity":
-                q = parse_qs(url.query)
-                return self._activity({k: v[0] for k, v in q.items()})
             if url.path.startswith("/api/"):
+                if not self._host_ok():
+                    return self._deny(421, "невідомий Host")
+                kind = self._origin_kind()
+                if url.path == "/api/health":
+                    return self._json(200, {"ok": True, "version": __version__})
+                if kind == "foreign":
+                    return self._deny()
+                if url.path == "/api/status":
+                    return self._json(200, tracker.status(private=kind in ("self", "local")))
+                if url.path == "/api/activity":
+                    q = parse_qs(url.query)
+                    return self._activity({k: v[0] for k, v in q.items()})
                 return self._json(404, {"ok": False, "error": "not found"})
             p = url.path
             if p != "/" and (Path(p).suffix.lower() not in STATIC_EXT or "/." in p):
@@ -502,34 +626,62 @@ def make_handler(tracker: Tracker):
 
         def _drain(self) -> None:
             try:
-                length = min(int(self.headers.get("Content-Length") or 0), 4096)
+                length = min(int(self.headers.get("Content-Length") or 0), MAX_BODY)
                 if length:
                     self.rfile.read(length)
             except Exception:
                 pass
 
-        def do_POST(self):
-            url = urlparse(self.path)
-            if url.path == "/api/heartbeat":
-                self._drain()
-                tracker.last_beat = time.time()
-                tracker.bye_at = 0.0
-                return self._json(200, {"ok": True})
-            if url.path == "/api/bye":
-                self._drain()
-                tracker.bye_at = time.time()
-                return self._json(200, {"ok": True})
-            if url.path != "/api/activity":
-                return self._json(404, {"ok": False, "error": "not found"})
+        def _read_json(self) -> dict | None:
             try:
-                length = min(int(self.headers.get("Content-Length") or 0), 4096)
+                length = int(self.headers.get("Content-Length") or 0)
+                if length > MAX_BODY or length < 0:
+                    return None
                 raw = self.rfile.read(length) if length else b"{}"
                 data = json.loads(raw.decode("utf-8") or "{}")
-                if not isinstance(data, dict):
-                    raise ValueError
+                return data if isinstance(data, dict) else None
             except Exception:
-                return self._json(400, {"ok": False, "error": "очікується JSON-об'єкт"})
-            return self._activity(data)
+                return None
+
+        def do_POST(self):
+            url = urlparse(self.path)
+            if not self._host_ok():
+                self._drain()
+                return self._deny(421, "невідомий Host")
+            kind = self._origin_kind()
+            if url.path in ("/api/heartbeat", "/api/bye"):
+                self._drain()
+                if kind not in ("self", "local"):
+                    return self._deny()
+                if url.path == "/api/heartbeat":
+                    tracker.last_beat = time.time()
+                    tracker.bye_at = 0.0
+                else:
+                    tracker.bye_at = time.time()
+                return self._json(200, {"ok": True})
+            if url.path == "/api/pair":
+                self._drain()
+                if kind not in ("extension", "local"):
+                    return self._deny(403, "пейринг доступний лише браузерному розширенню")
+                return self._json(200, {"ok": True, "token": tracker.token.value, "version": __version__})
+            if url.path not in ("/api/activity", "/api/event"):
+                self._drain()
+                return self._json(404, {"ok": False, "error": "not found"})
+            data = self._read_json()
+            if data is None:
+                self.close_connection = True
+                return self._json(400, {"ok": False, "error": f"очікується JSON-об'єкт до {MAX_BODY} байт"})
+            if url.path == "/api/activity":
+                return self._activity(data)
+            # /api/event — лише з токеном
+            if not self._token_ok(data):
+                return self._deny(401, "потрібен токен (заголовок X-AI-Office-Token)")
+            data.pop("token", None)
+            try:
+                res = tracker.event(data)
+            except act.EventError as exc:
+                return self._json(400, {"ok": False, "error": str(exc)})
+            return self._json(200, res)
 
     return Handler
 
@@ -619,7 +771,14 @@ def main() -> int:
     ap.add_argument("--size", default="1280x720", help="розмір вікна, напр. 1440x900")
     ap.add_argument("--claude-dir", default=str(Path.home() / ".claude"))
     ap.add_argument("--quiet", action="store_true", help="не друкувати зміни станів")
+    ap.add_argument("--headless", action="store_true",
+                    help="фоновий трекер без вікна (те саме, що --window none)")
+    ap.add_argument("--no-fallback", action="store_true",
+                    help="вимкнути приблизні джерела (файли ~/.claude, Enter/клік у вікнах)")
+    ap.add_argument("--data-dir", default=None, help="папка для api_token (типово %%LOCALAPPDATA%%/AI-Office)")
     args = ap.parse_args()
+    if args.headless:
+        args.window = "none"
 
     try:
         ww, wh = (int(v) for v in args.size.lower().split("x"))
@@ -628,9 +787,10 @@ def main() -> int:
     url = f"http://{args.host}:{args.port}/"
     print(f"[{now_str()}] AI OFFICE v{__version__} старт (frozen={FROZEN}, ресурси={ROOT})")
 
-    tracker = Tracker(Path(args.claude_dir).expanduser(), verbose=not args.quiet)
+    tracker = Tracker(Path(args.claude_dir).expanduser(), verbose=not args.quiet,
+                      token_dir=Path(args.data_dir) if args.data_dir else None, fallback=not args.no_fallback)
     try:
-        httpd = ThreadingHTTPServer((args.host, args.port), make_handler(tracker))
+        httpd = ThreadingHTTPServer((args.host, args.port), make_handler(tracker, args.port))
     except OSError:
         if server_alive(url):
             print(f"Порт {args.port} зайнятий — трекер уже запущено. Відкриваю вікно до нього.")
@@ -655,15 +815,22 @@ def main() -> int:
     print(f" AI OFFICE tracker v{__version__}")
     print(f"   Симулятор:        {url}")
     print(f"   API:              {url}api/status")
+    print(f"   Токен API:        {tracker.token.path}")
+    print(f"   Події (hooks):    POST {url}api/event")
     print(f"   ~/.claude:        {ok(f['claude_files'])}  ({tracker.claude_dir})")
     print(f"   pygetwindow:      {ok(f['pygetwindow'])}")
     print(f"   psutil:           {ok(f['psutil'])}")
     print(f"   Enter/клік хуки:  {ok(f['input_hooks'])}")
     if not f["input_hooks"]:
-        print("   ! Без pynput GEMINI/GPT визначаються лише через /api/activity.")
+        print("   ! Без pynput резервний трекінг GEMINI/GPT за вікнами недоступний.")
+    if not tracker.fallback:
+        print("   Резервні (приблизні) джерела вимкнено (--no-fallback).")
     if LOG_PATH:
         print(f"   Лог:              {LOG_PATH}")
-    print(" Закрийте вікно симулятора (або Ctrl+C) — трекер завершиться сам.")
+    if args.window == "none":
+        print(" Фоновий режим: трекер працює до Ctrl+C (вікно не потрібне).")
+    else:
+        print(" Закрийте вікно симулятора (або Ctrl+C) — трекер завершиться сам.")
     print("=" * 60)
 
     reason = "Ctrl+C"

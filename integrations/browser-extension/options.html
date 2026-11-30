@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<title>AI Office — трекер браузера</title>
+<style>
+  body { background: #120e1a; font-family: "Lucida Console", Consolas, monospace; color: #4a2812; padding: 24px; }
+  .box { max-width: 520px; margin: auto; background: #f6e2b3; border: 4px solid #6b3a1c;
+    box-shadow: 0 0 0 2px #2a160a, inset 0 0 0 2px #fff3cf, 5px 6px 0 rgba(0,0,0,.35); }
+  h1 { margin: 0; padding: 8px 10px; font-size: 14px; background: #d9a55f; border-bottom: 3px solid #6b3a1c; letter-spacing: 1px; }
+  .pb { padding: 10px; font-size: 12px; }
+  label { display: block; margin: 10px 0 3px; font-weight: bold; font-size: 11px; text-transform: uppercase; color: #7a3e14; }
+  input[type=text], input[type=password] { width: 100%; box-sizing: border-box; font: inherit; padding: 4px; border: 2px solid #6b3a1c; background: #fff8e4; color: #4a2812; }
+  .row { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+  button { background: #e8c584; border: 2px solid #6b3a1c; color: #4a2812; font: inherit; font-size: 11px; padding: 4px 8px; cursor: pointer;
+    box-shadow: inset -2px -2px 0 #c99a55, inset 2px 2px 0 #fbe6b8; }
+  button:hover { background: #f0d49a; }
+  #status { margin-top: 12px; padding: 5px; border: 2px dashed #c99a55; background: #fbeccb; }
+  .ok { color: #1f6b2a; } .bad { color: #9a2a1a; }
+  .hint { font-size: 10px; color: #8a6a4a; margin-top: 10px; line-height: 1.4; }
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>⚙ AI OFFICE · трекер браузера v2.1</h1>
+  <div class="pb">
+    <label for="url">Адреса трекера</label>
+    <input type="text" id="url" placeholder="http://127.0.0.1:8765">
+    <label for="token">Токен API</label>
+    <input type="password" id="token" placeholder="отримується автоматично">
+    <div class="row">
+      <button id="pair">Підключитися автоматично</button>
+      <button id="save">Зберегти</button>
+      <button id="check">Перевірити зв'язок</button>
+    </div>
+    <label><input type="checkbox" id="debug"> діагностика в консолі сторінки (яка ознака генерації спрацювала)</label>
+    <div id="status">…</div>
+    <div class="hint">Розширення надсилає лише технічні метадані: «почалась / закінчилась генерація»,
+      ідентифікатор вкладки та назву сайту. Текст розмов, промпти, відповіді, cookies і токени сайтів
+      не читаються і не передаються. Токен вручну: файл <b>%LOCALAPPDATA%\AI-Office\api_token</b>.</div>
+  </div>
+</div>
+<script src="options.js"></script>
+</body>
+</html>

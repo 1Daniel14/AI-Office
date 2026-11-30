@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "AI Office Activity Tracker",
+  "short_name": "AI Office",
+  "version": "2.1.0",
+  "description": "Локально повідомляє AI Office, коли ChatGPT / Gemini / Claude генерують відповідь. Лише технічні метадані, без тексту розмов.",
+  "minimum_chrome_version": "110",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*",
+        "https://gemini.google.com/*",
+        "https://claude.ai/*"
+      ],
+      "js": ["adapters.js", "content.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "action": {
+    "default_title": "AI Office — налаштування трекера"
+  }
+}

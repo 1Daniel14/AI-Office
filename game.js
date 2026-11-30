@@ -1,6 +1,6 @@
 'use strict';
 /* ==========================================================================
-   AI OFFICE v2.0 — піксельний симулятор офісу з ШІ-агентами
+   AI OFFICE v2.1 — піксельний симулятор офісу з ШІ-агентами
    Ядро сцени — 480x300 піксельних одиниць (офіс + вулиця). Світ динамічно
    розширюється під вікно (бокове крило-архів, парковка, продовження вулиці,
    трава з квітами), масштаб — цілий, без згладжування, без чорних полів.
@@ -10,7 +10,7 @@
      -> віньєтка -> чіткий текст (таблички, хмаринки) в екранній роздільності.
    ========================================================================== */
 
-const VERSION = '2.0';
+const VERSION = '2.1';
 const W = 480, H = 300, T = 8, GW = W / T, GH = Math.ceil(H / T);
 const API_BASE = location.protocol.startsWith('http') ? '' : 'http://127.0.0.1:8765';
 const FONT = '"Lucida Console", Consolas, "Courier New", monospace';
@@ -289,6 +289,8 @@ class Robot {
     this.tasks = []; this.bubble = null; this.hidden = false; this.busy = false;
     this.atDesk = false; this.goingDesk = false; this.desk = null;
     this.autoActive = false; this.shake = 0;
+    // Реальний стан ШІ з трекера (знімок /api/status) — окремо від ігрового стану (atDesk, tasks...)
+    this.ai = null;
     this.statusIdx = randi(0, WORK_STATUSES.length - 1); this.statusT = rand(3, 6);
     this.blinkT = rand(1, 4); this.chatCooldown = rand(2, 8); this.seed = Math.random() * 1000;
   }
@@ -1998,17 +2000,38 @@ function removeRobot(r) {
 // ==========================================================================
 //   ТРЕКЕР (локальний бекенд)
 // ==========================================================================
-const backend = { online: false, data: null, fails: 0 };
+// Ігрова поведінка (mode/autoActive) відокремлена від реального стану ШІ (r.ai).
+// Короткі обриви зв'язку (< TRACKER_GRACE) не змінюють поведінку персонажів;
+// довгий обрив — персонажі відпочивають, а панель чесно показує «немає зв'язку».
+const TRACKER_GRACE = 10;   // с
+const backend = { online: false, data: null, fails: 0, lastOk: 0, lost: false, everOnline: false, offset: 0 };
+function applyStatus(j, nowS = Date.now() / 1000) {
+  backend.online = true; backend.lost = false; backend.everOnline = true;
+  backend.data = j; backend.fails = 0; backend.lastOk = nowS;
+  backend.offset = typeof j.server_time === 'number' ? nowS - j.server_time : 0;
+  for (const r of robots) {
+    const a = j.agents && j.agents[r.key];
+    r.ai = a || null;
+    r.autoActive = !!(a && a.working);
+  }
+}
+function connectionFailed(nowS = Date.now() / 1000) {
+  backend.fails++;
+  // перший запуск без трекера — одразу офлайн; після успішного зв'язку — пільговий період
+  if (!backend.everOnline ? backend.fails >= 2 : nowS - backend.lastOk > TRACKER_GRACE) {
+    backend.online = false; backend.lost = backend.everOnline;
+    for (const r of robots) r.autoActive = false;
+  }
+}
 async function poll() {
   try {
     const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 1500);
     const res = await fetch(API_BASE + '/api/status', { cache: 'no-store', signal: ctl.signal });
     clearTimeout(to);
-    const j = await res.json();
-    backend.online = true; backend.data = j; backend.fails = 0;
-    for (const r of robots) { const a = j.agents && j.agents[r.key]; r.autoActive = !!(a && a.working); }
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    applyStatus(await res.json());
   } catch {
-    if (++backend.fails >= 2) { backend.online = false; for (const r of robots) r.autoActive = false; }
+    connectionFailed();
   }
   setTimeout(poll, 1000);
 }
@@ -2019,15 +2042,47 @@ function fmtAgo(s) {
   if (s < 86400) return Math.round(s / 3600) + 'год тому';
   return Math.round(s / 86400) + 'д тому';
 }
-function agentInfo(r) {
-  if (!backend.online) return 'трекер офлайн — лише ручний режим';
-  const a = backend.data.agents && backend.data.agents[r.key];
-  if (!a) return 'немає авто-джерела (можна через /api/activity)';
-  const src = a.source === 'files' ? '~/.claude' : a.source === 'window' ? 'вікно' : 'API';
-  if (a.working) return `${src}: активність! ще ${Math.ceil(a.seconds_left)}с` + (a.detail ? ` · ${a.detail}` : '');
-  if (a.seconds_ago != null) return `${src}: остання активність ${fmtAgo(a.seconds_ago)}`;
-  return `${src}: очікую активності`;
+const pad2 = n => String(n).padStart(2, '0');
+function fmtHMS(sec) {
+  if (sec == null || !isFinite(sec) || sec < 0) return '--:--:--';
+  sec = Math.floor(sec);
+  return `${pad2(Math.floor(sec / 3600))}:${pad2(Math.floor(sec / 60) % 60)}:${pad2(sec % 60)}`;
 }
+const AI_STATES = {
+  IDLE: ['Відпочиває', ''], WORKING: ['Працює', 'work'], THINKING: ['Думає', 'work'], TOOL_USE: ['Інструменти', 'tool'],
+  WAITING: ['Чекає дозволу', 'wait'], ERROR: ['Помилка', 'err'], OFFLINE: ['Офлайн', 'off'],
+};
+const SOURCE_NAMES = {
+  'claude-hooks': 'Claude Code hooks', 'gemini-hooks': 'Gemini CLI hooks', browser: 'розширення браузера',
+  'event-api': 'API подій', files: '~/.claude (файли)', window: 'вікно (Enter/клік)', api: 'API активності', none: 'немає',
+};
+// Реальний стан ШІ для панелі: {label, cls, timer, sessions, source, exact, note}
+function aiView(r, nowS = Date.now() / 1000) {
+  if (!backend.online) {
+    return backend.lost
+      ? { label: 'Немає зв\'язку', cls: 'off', timer: '--:--:--', sessions: '—', source: 'трекер', exact: null,
+        note: `зв'язок із трекером втрачено ${fmtAgo(nowS - backend.lastOk)}` }
+      : { label: 'Трекер офлайн', cls: 'off', timer: '--:--:--', sessions: '—', source: '—', exact: null, note: 'трекер офлайн — лише ручний режим' };
+  }
+  const a = r.ai;
+  if (!a) return { label: 'Немає даних', cls: 'off', timer: '--:--:--', sessions: '0', source: '—', exact: null, note: 'немає авто-джерела (можна через /api/event)' };
+  const [label, cls] = AI_STATES[a.state] || [a.state, ''];
+  const reconnecting = backend.fails > 0;
+  const serverNow = nowS - backend.offset;
+  const timer = a.working && a.task_started ? fmtHMS(serverNow - a.task_started) : '--:--:--';
+  const exact = a.confidence === 'exact';
+  let note;
+  if (reconnecting) note = 'перепідключення до трекера…';
+  else if (a.working) note = (a.tool || a.detail || 'виконує завдання') + (!exact && a.seconds_left ? ` · ще ${Math.ceil(a.seconds_left)}с` : '');
+  else if (a.state === 'ERROR') note = a.detail || 'помилка';
+  else if (a.state === 'OFFLINE') note = 'джерело даних не підключене';
+  else note = a.seconds_ago != null ? `остання активність ${fmtAgo(a.seconds_ago)}` : 'очікую активності';
+  return {
+    label, cls, timer, sessions: String(a.active_sessions || 0) + (a.sessions > a.active_sessions ? `/${a.sessions}` : ''),
+    source: SOURCE_NAMES[a.source] || a.source || '—', exact, note,
+  };
+}
+function agentInfo(r) { return aiView(r).note; }
 
 // ==========================================================================
 //   ПАНЕЛЬ КЕРУВАННЯ
@@ -2059,6 +2114,11 @@ function buildAgentRows() {
         <button class="btn" data-m="work">Працює</button>
         <button class="btn" data-m="rest">Відпочиває</button>
       </div>
+      <div class="ai-row" title="Фактичний стан ШІ за даними трекера">
+        <span class="ai-st"></span><span class="ai-tm" title="Тривалість поточного завдання"></span>
+        <span class="ai-ses" title="Активні сесії / усі сесії"></span>
+      </div>
+      <div class="ai-src"><span class="ai-name"></span> <span class="ai-conf"></span></div>
       <div class="arow2"><span class="info"></span>
         <button class="btn fire" title="Звільнити — приїде бусик ТЦК">🚐 Звільнити</button></div>
     </div>`).join('');
@@ -2073,9 +2133,12 @@ function buildAgentRows() {
 }
 function refreshPanel() {
   const conn = $('#conn');
-  conn.className = backend.online ? 'on' : 'off';
-  conn.textContent = backend.online ? '● трекер' : '● офлайн';
-  conn.title = backend.online ? 'Локальний трекер підключено (127.0.0.1)' : 'Трекер не запущено — працює ручний режим';
+  const recon = backend.online && backend.fails > 0;
+  conn.className = backend.online && !recon ? 'on' : 'off';
+  conn.textContent = !backend.online ? (backend.lost ? '● немає зв\'язку' : '● офлайн') : recon ? '● зв\'язок…' : '● трекер';
+  conn.title = backend.online ? (recon ? 'Короткий обрив зв\'язку — стан персонажів збережено' : 'Локальний трекер підключено (127.0.0.1)')
+    : backend.lost ? 'Зв\'язок із трекером втрачено — персонажі відпочивають' : 'Трекер не запущено — працює ручний режим';
+  const nowS = Date.now() / 1000;
   for (const el of document.querySelectorAll('#agents .agent')) {
     const r = robots.find(o => o.name === el.dataset.name); if (!r) continue;
     const st = el.querySelector('.st'), cd = raidCountdown(r);
@@ -2083,7 +2146,16 @@ function refreshPanel() {
     else if (r.mode() === 'WORKING') { st.textContent = 'WORKING'; st.className = 'st work'; }
     else { st.textContent = 'IDLE'; st.className = 'st'; }
     for (const b of el.querySelectorAll('.mode .btn')) b.classList.toggle('on', b.dataset.m === r.manual);
-    el.querySelector('.info').textContent = agentInfo(r);
+    const v = aiView(r, nowS);
+    const ast = el.querySelector('.ai-st');
+    ast.textContent = 'ШІ: ' + v.label; ast.className = 'ai-st ' + v.cls;
+    el.querySelector('.ai-tm').textContent = '⏱ ' + v.timer;
+    el.querySelector('.ai-ses').textContent = 'сесій: ' + v.sessions;
+    el.querySelector('.ai-name').textContent = 'джерело: ' + v.source;
+    const conf = el.querySelector('.ai-conf');
+    conf.textContent = v.exact === null ? '' : v.exact ? 'Точний' : 'Приблизний';
+    conf.className = 'ai-conf ' + (v.exact === null ? '' : v.exact ? 'exact' : 'est');
+    el.querySelector('.info').textContent = v.note;
     const fb = el.querySelector('.fire'), rm = el.querySelector('.rm');
     fb.disabled = cd !== null;
     fb.textContent = cd === null ? '🚐 Звільнити' : cd === -2 ? '🚐 У черзі' : cd === -1 ? '🚐 Везуть...' : `🚐 Повернеться ${cd}с`;

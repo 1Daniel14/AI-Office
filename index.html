@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8">
-<title>AI OFFICE v2.0</title>
+<title>AI OFFICE v2.1</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
   html, body { margin: 0; height: 100%; background: #120e1a; overflow: hidden; user-select: none;
@@ -41,6 +41,17 @@
   .arow2 { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
   .info { flex: 1; font-size: 10px; color: #7a5a3a; line-height: 1.25; }
   .fire { white-space: nowrap; }
+  /* v2.1: фактичний стан ШІ з трекера */
+  .ai-row { display: flex; align-items: center; gap: 5px; margin-top: 5px; font-size: 10px; }
+  .ai-st { padding: 1px 4px; border: 2px solid #6b3a1c; background: #fff3cf; font-weight: bold; white-space: nowrap; }
+  .ai-st.work { background: #7bd389; } .ai-st.tool { background: #8ac6e8; } .ai-st.wait { background: #f3d36b; }
+  .ai-st.err { background: #f08a7a; } .ai-st.off { background: #cdb894; color: #6a5236; }
+  .ai-tm { font-weight: bold; letter-spacing: 1px; color: #4a2812; white-space: nowrap; }
+  .ai-ses { margin-left: auto; color: #7a5a3a; white-space: nowrap; }
+  .ai-src { font-size: 10px; color: #7a5a3a; margin-top: 3px; }
+  .ai-conf { padding: 0 3px; border: 1px solid #c99a55; }
+  .ai-conf.exact { background: #d6f0c8; color: #1f6b2a; border-color: #5a9a4a; }
+  .ai-conf.est { background: #fbe0b0; color: #8a4a12; border-color: #c99a55; }
   .rm { padding: 0 5px; }
   .addrow { display: flex; gap: 4px; align-items: center; }
   .addrow input[type=text] { flex: 1; min-width: 0; font: inherit; font-size: 11px; padding: 3px 4px;
@@ -60,7 +71,7 @@
 <button id="mini" class="btn hidden" title="Відкрити панель (H)">🤖</button>
 <div id="panel">
   <div class="ph">
-    <span class="title">⚙ AI OFFICE <small>v2.0</small></span>
+    <span class="title">⚙ AI OFFICE <small>v2.1</small></span>
     <span id="conn" class="off" title="Стан локального трекера">● офлайн</span>
     <span id="winbtns">
       <button class="btn" id="wMin" title="Згорнути вікно">_</button>
@@ -99,7 +110,7 @@
       <button class="btn" data-v="night">Ніч</button>
     </div>
 
-    <div class="hint">«Авто» — стан визначає трекер: CLAUDE за файлами в ~/.claude, GEMINI/GPT за Enter чи кліком у їхньому вікні.
+    <div class="hint">«Авто» — стан визначає трекер: точно — через hooks Claude Code / Gemini CLI та розширення браузера; приблизно (резерв) — за файлами ~/.claude і Enter/кліком у вікнах. Рядок «ШІ:» — фактичний стан і таймер завдання.
       «Час доби: Авто» — за годинником ПК. Клавіша <b>H</b> ховає панель.</div>
   </div>
 </div>
