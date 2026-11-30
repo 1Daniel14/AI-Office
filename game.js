@@ -1,6 +1,6 @@
 'use strict';
 /* ==========================================================================
-   AI OFFICE v2.2 — піксельний симулятор офісу з ШІ-агентами
+   AI OFFICE v2.3 — піксельний симулятор офісу з ШІ-агентами
    Ядро сцени — 480x300 піксельних одиниць (офіс + вулиця). Світ динамічно
    розширюється під вікно (бокове крило-архів, парковка, продовження вулиці,
    трава з квітами), масштаб — цілий, без згладжування, без чорних полів.
@@ -10,7 +10,7 @@
      -> віньєтка -> чіткий текст (таблички, хмаринки) в екранній роздільності.
    ========================================================================== */
 
-const VERSION = '2.2';
+const VERSION = '2.3';
 const W = 480, H = 300, T = 8, GW = W / T, GH = Math.ceil(H / T);
 const API_BASE = location.protocol.startsWith('http') ? '' : 'http://127.0.0.1:8765';
 const FONT = '"Lucida Console", Consolas, "Courier New", monospace';
@@ -106,10 +106,11 @@ let LAMPS_ALL = LAMPS.slice(), TREES_ALL = TREES.slice(), WING_LEDS = [], DRIVEW
 const donut = { bites: 0, refillT: 0 };
 
 const SPOTS = {
-  cooler: [{ x: 448, y: 132, dir: 'right' }],
+  cooler: [{ x: 448, y: 132, dir: 'right', pose: 'drink', cup: 'paper' }],
   donut: [{ x: 384, y: 146, dir: 'right' }, { x: 441, y: 146, dir: 'left' }],
   fridge: [{ x: 457, y: 88, dir: 'up' }],
-  coffee: [{ x: 386, y: 82, dir: 'up' }],
+  // v2.3: спершу заварити (обличчям до машини), потім пити, повернувшись до офісу
+  coffee: [{ x: 386, y: 82, dir: 'up', brew: true, face: 'down', pose: 'drink', cup: 'mug' }],
   couch: [{ x: 400, y: 196, dir: 'down', pose: 'sit' }, { x: 424, y: 196, dir: 'down', pose: 'sit' }],
   window: WINDOWS.slice(0, 2).map(w => ({ x: w.x + w.w / 2, y: 68, dir: 'up' })),
   books: [{ x: 312, y: 80, dir: 'up' }, { x: 336, y: 80, dir: 'up' }],
@@ -223,6 +224,8 @@ function randomFloorPoint() {
 const WORK_STATUSES = ['Пишу код', 'Дебажу', 'Думаю', 'Рефакторю', 'Читаю доки', 'Ганяю тести', 'Комічу', 'Аналізую'];
 const START_WORK = ['До роботи!', 'Відкриваю IDE...', 'Погнали!', 'Є задача!'];
 const STOP_WORK = ['Перерва!', 'Розімнуся...', 'Час на каву!', 'Задачу закрито!'];
+const NAP_LINES = ['Zzz...', 'Лише п\'ять хвилинок...', 'Сплю в режимі low-power', 'Мрію про GPU...'];
+const WAKE_LINES = ['Ох, виспався!', 'Я не спав, я індексував!', 'Ааах... де я?'];
 const WANDER_LINES = ['Ля-ля-ля...', 'Хм...', 'Бі-біп!', 'Де мій степлер?', 'Крок 404...'];
 const DIALOGS = [
   ['Чув? Нам підняли ліміт токенів!', 'Нарешті можна думати довше!'],
@@ -293,6 +296,8 @@ class Robot {
     this.ai = null;
     this.statusIdx = randi(0, WORK_STATUSES.length - 1); this.statusT = rand(3, 6);
     this.blinkT = rand(1, 4); this.chatCooldown = rand(2, 8); this.seed = Math.random() * 1000;
+    // v2.3: зовнішність (за ім'ям), реакція на клік (лише візуальна), час безперервного відпочинку, чашка
+    this.look = lookFor(this.key, this.color); this.react = null; this.idleT = 0; this.cup = null; this.sip = false;
   }
   get manual() { return settings.modes[this.name] || 'auto'; }
   set manual(v) { settings.modes[this.name] = v; save(); }
@@ -326,6 +331,8 @@ class Robot {
     if ((this.blinkT -= dt) < -0.15) this.blinkT = rand(2, 5);
     if (this.shake > 0) this.shake -= dt;
     this.chatCooldown -= dt;
+    if (this.react && (this.react.t += dt) >= this.react.dur) this.react = null;
+    this.idleT = this.mode() === 'WORKING' ? 0 : this.idleT + dt;
     if (this.busy) return; // рухом керує сценка «звільнення»
     if (this.mode() === 'WORKING') {
       if (this.atDesk) {
@@ -344,7 +351,8 @@ class Robot {
       if (this.atDesk || this.goingDesk) {
         const was = this.atDesk;
         this.atDesk = this.goingDesk = false; this.pose = 'stand'; this.path = []; this.moving = false;
-        if (was) { this.say(pick(STOP_WORK), 2.4); this.tasks = [{ type: 'wait', t: 1 }]; }
+        // v2.3: потягнутися біля столу після роботи
+        if (was) { this.say(pick(STOP_WORK), 2.4); this.tasks = [{ type: 'wait', t: 1.8, pose: 'stretch', dir: 'down' }]; }
       }
       this.runTasks(dt);
       if (!this.tasks.length) planIdle(this);
@@ -363,10 +371,11 @@ class Robot {
         if (tk.pose) this.pose = tk.pose;
         if (tk.dir) this.dir = tk.dir;
         if (tk.donut) biteDonut(this);
+        this.cup = tk.cup || null;
       }
       if ((tk.t -= dt) <= 0) {
         if (tk.spot && tk.spot.occ === this) tk.spot.occ = null;
-        this.pose = 'stand'; this.tasks.shift();
+        this.pose = 'stand'; this.cup = null; this.tasks.shift();
       }
     } else if (tk.type === 'chat') {
       tk.chat.arrived.add(this);
@@ -416,7 +425,17 @@ function updateChats(dt) {
   chats = chats.filter(c => !c.done);
 }
 
+/** v2.3: довгий відпочинок → солодкий сон на дивані (zZz), потім потягнутися. */
+function planNap(r) {
+  const opts = SPOTS.couch.filter(s => !s.occ);
+  if (!opts.length) return null;
+  const s = pick(opts); s.occ = r;
+  return [{ type: 'go', x: s.x, y: s.y, dir: s.dir },
+    { type: 'wait', t: rand(14, 24), say: pick(NAP_LINES), pose: 'sleep', dir: s.dir, spot: s },
+    { type: 'wait', t: 1.6, pose: 'stretch', dir: 'down', say: pick(WAKE_LINES) }];
+}
 function planIdle(r) {
+  if (r.idleT > NAP_AFTER && Math.random() < 0.35) { const nap = planNap(r); if (nap) { r.tasks = nap; return; } }
   const partners = robots.filter(o => o !== r && canChat(o));
   if (canChat(r) && partners.length && Math.random() < 0.3 && startChat(r, pick(partners))) return;
   let tasks = null;
@@ -440,8 +459,9 @@ function planActivity(r, a) {
   const opts = SPOTS[a.spots].filter(s => !s.occ);
   if (!opts.length) return null;
   const s = pick(opts); s.occ = r;
-  return [{ type: 'go', x: s.x, y: s.y, dir: s.dir },
-    { type: 'wait', t: rand(...a.t), say: pick(a.says()), pose: s.pose, dir: s.dir, spot: s, donut: a.donut }];
+  const main = { type: 'wait', t: rand(...a.t), say: pick(a.says()), pose: s.pose, dir: s.face || s.dir, spot: s, donut: a.donut, cup: s.cup };
+  if (s.brew) return [{ type: 'go', x: s.x, y: s.y, dir: s.dir }, { type: 'wait', t: 1.4, dir: s.dir }, main];
+  return [{ type: 'go', x: s.x, y: s.y, dir: s.dir }, main];
 }
 
 // ==========================================================================
@@ -1502,63 +1522,278 @@ function drawParts(x0, y0, parts) {
   for (const p of parts) R(x0 + p[0] - 1, y0 + p[1] - 1, p[2] + 2, p[3] + 2, OUT);
   for (const p of parts) R(x0 + p[0], y0 + p[1], p[2], p[3], p[4]);
 }
+// --------------------------------------------------------------------------
+//   v2.3: ПЕРСОНАЖІ у стилі затишного піксель-арту — зовнішність, міміка, анімації
+// --------------------------------------------------------------------------
+const CH_OUT = '#3b2620';                 // м'який теплий контур замість чорного
+const SKINS = ['#f6d3b3', '#eebd94', '#d99d72', '#b87a50', '#8c5a3a'];
+const HAIR_COLS = ['#3a2418', '#6a3a1e', '#a8562a', '#e2b45a', '#2c2a3c', '#cfc6bc', '#d8708e', '#4a68c8', '#7a4ab0'];
+const HAIR_STYLES = ['short', 'spiky', 'bob', 'long', 'bun', 'curly'];
+const ACCESSORIES = ['none', 'cap', 'beanie', 'bow', 'flower', 'headband', 'glasses', 'star'];
+const PANTS = ['#4a3a5a', '#3a4a6a', '#5a4030', '#3a4a3a', '#5a3a4a'];
+// Фірмові образи: CLAUDE — теплий светр, окуляри, навушники за роботою; GEMINI — космічний синьо-фіолетовий
+// із зірковою шпилькою та шарфом; GPT — охайний смарагдовий комбінезон інженера з окулярами-гоглами.
+const LOOKS = {
+  CLAUDE: { skin: '#f2c49c', hair: '#8a4a24', style: 'curly', top: '#c8743c', trim: '#f4dcb4', pants: '#5a4030',
+    acc: 'glasses', outfit: 'sweater', phones: '#7a4a2a' },
+  GEMINI: { skin: '#f6d6bc', hair: '#2e2c66', style: 'long', top: '#4f6fe0', trim: '#a07bff', pants: '#2c2a5a',
+    acc: 'star', outfit: 'scarf' },
+  GPT: { skin: '#d8a47c', hair: '#2a2018', style: 'short', top: '#2fa86a', trim: '#f2f4e8', pants: '#24603e',
+    acc: 'goggles', outfit: 'overalls' },
+};
+/** Стабільний 32-бітний хеш імені (FNV-1a) — однаковий вигляд агента між запусками. */
+function nameHash(s) {
+  let h = 2166136261;
+  for (const ch of String(s)) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619) >>> 0; }
+  return h >>> 0;
+}
+/** Зовнішність персонажа: фірмова для пресетів, згенерована з імені — для кастомних агентів. */
+function lookFor(name, color) {
+  const key = String(name || '').toUpperCase();
+  if (LOOKS[key]) return Object.assign({ key }, LOOKS[key]);
+  const h = nameHash(key), b = k => (h >>> k);
+  return {
+    key, skin: SKINS[b(0) % SKINS.length], hair: HAIR_COLS[b(4) % HAIR_COLS.length],
+    style: HAIR_STYLES[b(9) % HAIR_STYLES.length], acc: ACCESSORIES[b(13) % ACCESSORIES.length],
+    pants: PANTS[b(17) % PANTS.length], top: color || '#8a9aa8', trim: shade(color || '#8a9aa8', 0.5),
+    outfit: ['shirt', 'hoodie', 'vest'][b(21) % 3],
+  };
+}
+
+// Зачіски: прямокутники [x, y, w, h] у системі 12×18 (голова — рядки 1..8). Бічні — для погляду вправо.
+const HAIR = {
+  down: {
+    short: [[2, 0, 8, 1], [1, 1, 10, 2], [1, 3, 1, 2], [10, 3, 1, 2], [3, 3, 2, 1]],
+    spiky: [[2, 0, 8, 1], [1, 1, 10, 2], [1, 3, 1, 2], [10, 3, 1, 2], [2, -1, 1, 1], [5, -1, 2, 1], [9, -1, 1, 1], [6, 3, 2, 1]],
+    bob: [[2, 0, 8, 1], [1, 1, 10, 2], [1, 3, 2, 5], [9, 3, 2, 5], [3, 3, 3, 1]],
+    long: [[2, 0, 8, 1], [1, 1, 10, 2], [1, 3, 2, 9], [9, 3, 2, 9], [6, 3, 3, 1]],
+    bun: [[2, 0, 8, 1], [1, 1, 10, 2], [1, 3, 1, 3], [10, 3, 1, 3], [4, -2, 4, 2], [3, 3, 2, 1]],
+    curly: [[2, 0, 8, 1], [1, 1, 10, 3], [0, 2, 1, 4], [11, 2, 1, 4], [2, 4, 1, 1], [9, 4, 1, 1]],
+  },
+  up: {
+    short: [[2, 0, 8, 1], [1, 1, 10, 8]],
+    spiky: [[2, 0, 8, 1], [1, 1, 10, 8], [2, -1, 1, 1], [5, -1, 2, 1], [9, -1, 1, 1]],
+    bob: [[2, 0, 8, 1], [1, 1, 10, 9]],
+    long: [[2, 0, 8, 1], [1, 1, 10, 12]],
+    bun: [[2, 0, 8, 1], [1, 1, 10, 8], [4, -2, 4, 2]],
+    curly: [[2, 0, 8, 1], [0, 1, 12, 7], [1, 8, 10, 1]],
+  },
+  side: {
+    short: [[2, 0, 8, 1], [1, 1, 10, 2], [1, 3, 4, 4]],
+    spiky: [[2, 0, 8, 1], [1, 1, 10, 2], [1, 3, 4, 4], [2, -1, 1, 1], [5, -1, 2, 1], [8, -1, 1, 1]],
+    bob: [[2, 0, 8, 1], [1, 1, 10, 2], [1, 3, 5, 6]],
+    long: [[2, 0, 8, 1], [1, 1, 10, 2], [1, 3, 5, 6], [1, 9, 4, 3]],
+    bun: [[2, 0, 8, 1], [1, 1, 10, 2], [1, 3, 4, 4], [0, -1, 3, 3]],
+    curly: [[2, 0, 8, 1], [0, 1, 11, 3], [0, 4, 6, 4]],
+  },
+};
+const NAP_AFTER = 120;      // с безперервного IDLE, після яких персонаж може задрімати на дивані
+
+/** Що зараз «грає» персонаж — з ігрового стану й реального стану ШІ (r.ai). */
+function animOf(r) {
+  const st = r.ai && r.ai.state;
+  if (r.busy) return r.pose === 'sit' ? 'sit' : 'stand';
+  if (r.atDesk && r.mode() === 'WORKING') {
+    if (st === 'THINKING') return 'think';
+    if (st === 'WAITING') return 'wait';
+    if (st === 'TOOL_USE') return 'tool';
+    return 'type';
+  }
+  if (st === 'ERROR') return 'panic';
+  if (r.pose === 'sleep' || r.pose === 'stretch' || r.pose === 'drink') return r.pose;
+  return r.pose === 'sit' ? 'sit' : 'stand';
+}
+/** Вертикальний відскок реакції «підстрибнути» (пікселі вгору). */
+function reactHop(re) {
+  if (!re || re.kind !== 'jump' || re.t > 0.8) return 0;
+  return Math.round(Math.abs(Math.sin(re.t / 0.8 * Math.PI * 2)) * 3);
+}
+
 function drawRobot(r) {
-  const sit = r.pose === 'sit', walking = r.moving, fr = Math.floor(r.walkT * 8) % 4;
-  const bob = walking && fr % 2 === 1 ? -1 : 0;
-  const jit = r.shake > 0 ? (Math.floor(time * 30) % 2 ? 1 : -1) : 0;
+  const anim = animOf(r), lk = r.look || (r.look = lookFor(r.key, r.color));
+  const seated = r.pose === 'sit' || r.pose === 'sleep', walking = r.moving, fr = Math.floor(r.walkT * 8) % 4;
+  const re = r.react;
+  const bob = (walking && fr % 2 === 1 ? -1 : 0) - reactHop(re) + (anim === 'sleep' && Math.floor(time * 1.1 + r.seed) % 2 ? 1 : 0);
+  const jit = r.shake > 0 || anim === 'panic' ? (Math.floor(time * (anim === 'panic' ? 18 : 30)) % 2 ? 1 : -1) : 0;
   const fx = Math.round(r.x) + jit, fy = Math.round(r.y);
-  const x0 = fx - 6, y0 = fy - (sit ? 15 : 18) + bob;
-  const M = r.color, D = r.dark, L = r.light, A = r.neon, dir = r.dir;
-  if (!sit) shadowE(fx, fy, walking ? 5 + (fr % 2) : 6, 1, 0.3);
+  const x0 = fx - 6, y0 = fy - (seated ? 15 : 18) + bob;
+  const dir = anim === 'sleep' ? 'down' : r.dir, side = dir === 'left' || dir === 'right', LF = dir === 'left';
+  const mx = (x, w) => (LF ? 12 - x - w : x);           // дзеркало для погляду вліво
+  const top = lk.top, topD = shade(top, -0.25), topL = shade(top, 0.25), skin = lk.skin;
+  if (!seated) shadowE(fx, fy, walking ? 5 + (fr % 2) : 6, 1, 0.3);
+
+  // --- силует (контур малюється під усіма частинами одразу) ---
   const parts = [];
-  if (!sit) {
+  if (!seated) {
     let l1 = 3, l2 = 3;
     if (walking) { if (fr === 1) l1 = 2; if (fr === 3) l2 = 2; }
-    parts.push([3, 15, 2, l1, D], [7, 15, 2, l2, D]);
-  } else if (!r.atDesk) parts.push([3, 15, 2, 1, D], [7, 15, 2, 1, D]);
-  parts.push([2, 10, 8, 5, M]);
-  let a1 = 0, a2 = 0;
-  if (walking) { a1 = fr === 1 ? 1 : fr === 3 ? -1 : 0; a2 = -a1; }
-  if (sit && r.atDesk) { const ty = Math.floor(time * 9 + r.seed) % 2; a1 = ty ? -1 : 0; a2 = ty ? 0 : -1; }
-  if (r.shake > 0) { a1 = -2; a2 = -2; }
-  if (dir === 'left' || dir === 'right') parts.push([5, 10 + a1, 2, 4, D]);
-  else parts.push([0, 10 + a1, 2, 4, D], [10, 10 + a2, 2, 4, D]);
-  parts.push([1, 3, 10, 7, M], [5, 1, 2, 2, D]);
-  drawParts(x0, y0, parts);
-  // антена
-  const fast = r.atDesk ? 4 : 1.2;
-  R(x0 + 5, y0 - 1, 2, 2, Math.floor(time * fast + r.seed) % 2 ? A : shade(A, -0.4));
-  if (Math.floor(time * fast + r.seed) % 2) lights.push({ x: x0 + 6, y: y0, r: 6, c: A, a: 0.45, glow: 0.3 });
-  R(x0 + 2, y0 + 3, 8, 1, L); R(x0 + 1, y0 + 9, 10, 1, shade(M, -0.2));
-  const blink = r.blinkT < 0, eh = blink ? 1 : 2, ey = y0 + 5 + (blink ? 1 : 0);
-  const talking = r.bubble && r.bubble.kind === 'talk' && Math.floor(time * 6) % 2;
-  if (dir === 'down') {
-    R(x0 + 2, y0 + 4, 8, 5, '#161a28'); R(x0 + 3, ey, 2, eh, A); R(x0 + 7, ey, 2, eh, A);
-    if (talking) R(x0 + 5, y0 + 8, 2, 1, A);
-    R(x0 + 1, y0 + 5, 1, 2, D); R(x0 + 10, y0 + 5, 1, 2, D);
-    R(x0 + 4, y0 + 11, 4, 3, L); R(x0 + 5, y0 + 12, 2, 1, Math.floor(time * 2 + r.seed) % 2 ? A : D);
-  } else if (dir === 'up') {
-    R(x0 + 3, y0 + 5, 6, 3, D); R(x0 + 4, y0 + 6, 4, 1, shade(D, -0.3));
-    R(x0 + 4, y0 + 11, 4, 2, D);
+    parts.push([3, 15, 2, l1, lk.pants], [7, 15, 2, l2, lk.pants]);
+  } else if (!r.atDesk) parts.push([3, 15, 2, 1, lk.pants], [7, 15, 2, 1, lk.pants]);
+  parts.push([2, 9, 8, 6, top]);
+  // руки: [x, y, w, h] + кисть
+  const hands = [];
+  const arm = (x, y, h, hx, hy) => { parts.push([x, y, 2, h, topD]); hands.push([hx, hy]); };
+  const wave = re && re.kind === 'wave' ? (Math.floor(re.t * 8) % 2) : -1;
+  if (anim === 'stretch') { arm(0, 2, 8, 0, 1); arm(10, 2, 8, 10, 1); }
+  else if (anim === 'panic') { const w = Math.floor(time * 10) % 2; arm(-1, 3 + w, 7, -1, 2 + w); arm(11, 4 - w, 7, 11, 3 - w); }
+  else if (wave >= 0 && !r.atDesk) {
+    if (side) arm(mx(5, 2), 3 + wave, 7, mx(5, 2), 2 + wave);
+    else { arm(0, 10, 4, 0, 14); arm(10 + wave, 3, 7, 10 + wave, 2); }
+  } else if (anim === 'think') {
+    const s = Math.floor(time * 5 + r.seed) % 2;
+    arm(0, 10, 4, 0, 14); arm(10, 4, 6, 9 + s, 3);     // почухування потилиці
+  } else if (anim === 'drink') {
+    const sip = (time * 0.45 + r.seed) % 1 < 0.35;
+    r.sip = sip;
+    if (side) arm(mx(6, 2), sip ? 8 : 10, sip ? 4 : 3, mx(sip ? 8 : 7, 2), sip ? 7 : 11);
+    else { arm(0, 10, 4, 0, 14); arm(9, sip ? 8 : 10, 3, sip ? 7 : 8, sip ? 7 : 11); }
   } else {
-    const L2 = dir === 'left';
-    R(x0 + (L2 ? 1 : 4), y0 + 4, 7, 5, '#161a28');
-    R(x0 + (L2 ? 2 : 8), ey, 2, eh, A);
-    if (talking) R(x0 + (L2 ? 2 : 8), y0 + 8, 2, 1, A);
-    R(x0 + (L2 ? 9 : 2), y0 + 5, 1, 2, D);
-    R(x0 + (L2 ? 3 : 5), y0 + 11, 4, 3, L);
+    let a1 = 0, a2 = 0;
+    if (walking) { a1 = fr === 1 ? 1 : fr === 3 ? -1 : 0; a2 = -a1; }
+    if (r.atDesk && (anim === 'type' || anim === 'tool')) {
+      const ty = Math.floor(time * (anim === 'tool' ? 13 : 9) + r.seed) % 2; a1 = ty ? -1 : 0; a2 = ty ? 0 : -1;
+    }
+    if (r.shake > 0) { a1 = -2; a2 = -2; }
+    if (side) arm(mx(5, 2), 10 + a1, 4, mx(5, 2), 13 + a1);
+    else { arm(0, 10 + a1, 4, 0, 13 + a1); arm(10, 10 + a2, 4, 10, 13 + a2); }
   }
-  // відсвіт монітора на голові працюючого робота
-  if (r.atDesk && !r.busy && r.mode() === 'WORKING') {
+  parts.push([2, 2, 8, 7, skin]);                       // голова
+  const hv = dir === 'up' ? 'up' : side ? 'side' : 'down';
+  for (const [x, y, w, h] of HAIR[hv][lk.style] || HAIR[hv].short) parts.push([side ? mx(x, w) : x, y, w, h, lk.hair]);
+  const working = r.atDesk && r.mode() === 'WORKING';
+  if (lk.phones && working) {                           // навушники за роботою
+    parts.push([2, -1, 8, 1, lk.phones]);
+    if (!side) parts.push([0, 3, 2, 3, lk.phones], [10, 3, 2, 3, lk.phones]);
+    else parts.push([mx(4, 3), 3, 3, 3, lk.phones]);
+  }
+  for (const p of parts) R(x0 + p[0] - 1, y0 + p[1] - 1, p[2] + 2, p[3] + 2, CH_OUT);
+  for (const p of parts) R(x0 + p[0], y0 + p[1], p[2], p[3], p[4]);
+  for (const [hx, hy] of hands) R(x0 + hx, y0 + hy, 2, 1, skin);
+  if (!seated) { R(x0 + 3, y0 + 17, 2, 1, '#2a1c18'); R(x0 + 7, y0 + 17, 2, 1, '#2a1c18'); } // черевики
+
+  // --- одяг ---
+  const P = (x, y, w, h, c) => R(x0 + (side ? mx(x, w) : x), y0 + y, w, h, c);
+  if (lk.outfit === 'sweater') {                         // в'язаний светр із коміром
+    P(3, 9, 6, 1, lk.trim);
+    if (dir !== 'up') { P(4, 11, 1, 3, topL); P(7, 11, 1, 3, topL); P(5, 12, 2, 1, topD); }
+    P(2, 14, 8, 1, topD);
+  } else if (lk.outfit === 'scarf') {                    // зоряний шарф і «космічна» мантія
+    P(2, 9, 8, 2, lk.trim);
+    if (dir === 'down') { P(7, 11, 2, 3, lk.trim); R(x0 + 7, y0 + 13, 2, 1, shade(lk.trim, -0.25)); }
+    else if (side) P(1, 10, 2, 3, lk.trim);
+    if (dir !== 'up') { const tw = Math.floor(time * 2 + r.seed) % 2; P(3, 12, 1, 1, tw ? '#fff6c0' : topL); P(5, 14, 1, 1, '#fff6c0'); }
+  } else if (lk.outfit === 'overalls') {                 // сорочка + смарагдовий комбінезон
+    P(2, 9, 8, 1, lk.trim);
+    if (dir === 'down') { P(2, 10, 1, 2, lk.trim); P(9, 10, 1, 2, lk.trim); P(4, 11, 4, 3, topL); P(5, 11, 1, 2, '#d8503a'); P(3, 10, 1, 1, '#e8d070'); P(8, 10, 1, 1, '#e8d070'); }
+    else if (dir === 'up') { P(3, 9, 1, 5, topD); P(8, 9, 1, 5, topD); }
+    else P(5, 10, 3, 3, topL);
+    P(2, 14, 8, 1, '#2a4a36');                           // пояс з інструментами
+    if (dir !== 'up') P(side ? 3 : 7, 14, 1, 1, '#c0c8cc');
+  } else if (lk.outfit === 'hoodie') {
+    P(3, 9, 6, 1, topD); if (dir === 'down') { P(5, 10, 1, 2, lk.trim); P(4, 12, 4, 2, topD); }
+  } else if (lk.outfit === 'vest') {
+    P(2, 9, 8, 1, lk.trim); if (dir === 'down') { P(5, 10, 2, 5, lk.trim); P(5, 11, 1, 1, topD); P(5, 13, 1, 1, topD); }
+  } else {
+    P(4, 9, 4, 1, lk.trim); if (dir === 'down') P(5, 10, 2, 1, lk.trim);
+  }
+
+  // --- обличчя й міміка ---
+  const hairL = shade(lk.hair, 0.3);
+  if (dir !== 'up') R(x0 + (side ? mx(3, 3) : 3), y0 + 1, 3, 1, hairL);   // відблиск волосся
+  const blink = r.blinkT < 0;
+  const talking = r.bubble && r.bubble.kind === 'talk' && Math.floor(time * 6) % 2;
+  const happy = re && (re.emote === 'heart' || re.emote === 'smile' || re.kind === 'wave' || re.kind === 'jump');
+  const expr = anim === 'panic' ? 'panic' : anim === 'sleep' ? 'sleep' : happy ? 'happy' : blink ? 'blink'
+    : (re && re.emote === 'sweat') ? 'worried' : 'normal';
+  const EYE = '#2a1a14', MOUTH = '#a8503e', BLUSH = 'rgba(240,120,110,0.55)';
+  if (dir === 'down') {
+    const gl = lk.acc === 'glasses';
+    if (expr === 'panic') { R(x0 + 3, y0 + 4, 2, 2, '#fffaf0'); R(x0 + 7, y0 + 4, 2, 2, '#fffaf0'); R(x0 + 4, y0 + 5, 1, 1, EYE); R(x0 + 7, y0 + 5, 1, 1, EYE); R(x0 + 5, y0 + 7, 2, 2, '#5a2018'); }
+    else if (expr === 'sleep' || expr === 'blink') { R(x0 + 3, y0 + 6, 2, 1, EYE); R(x0 + 7, y0 + 6, 2, 1, EYE); }
+    else if (expr === 'happy') { R(x0 + 3, y0 + 5, 2, 1, EYE); R(x0 + 7, y0 + 5, 2, 1, EYE); R(x0 + 3, y0 + 6, 1, 1, EYE); R(x0 + 8, y0 + 6, 1, 1, EYE); }
+    else if (gl) { R(x0 + 4, y0 + 5, 1, 1, EYE); R(x0 + 7, y0 + 5, 1, 1, EYE); }
+    else { R(x0 + 4, y0 + 5, 1, 2, EYE); R(x0 + 7, y0 + 5, 1, 2, EYE); R(x0 + 4, y0 + 5, 1, 1, '#5a3a30'); }
+    if (gl && expr !== 'panic') {                       // круглі окуляри
+      const F = '#6a4230';
+      R(x0 + 3, y0 + 4, 3, 1, F); R(x0 + 3, y0 + 6, 3, 1, F); R(x0 + 3, y0 + 5, 1, 1, F); R(x0 + 5, y0 + 5, 1, 1, F);
+      R(x0 + 6, y0 + 4, 3, 1, F); R(x0 + 6, y0 + 6, 3, 1, F); R(x0 + 8, y0 + 5, 1, 1, F); R(x0 + 6, y0 + 5, 1, 1, F);
+      if (Math.floor(time * 0.7 + r.seed) % 5 === 0) R(x0 + 3, y0 + 4, 1, 1, '#fff8e8');   // відблиск скла
+    }
+    if (expr !== 'panic') {
+      if (!gl || expr === 'happy') { R(x0 + 2, y0 + 7, 1, 1, BLUSH); R(x0 + 9, y0 + 7, 1, 1, BLUSH); }
+      if (expr === 'happy') { R(x0 + 4, y0 + 7, 4, 1, MOUTH); R(x0 + 5, y0 + 8, 2, 1, '#e07a7a'); }
+      else if (expr === 'sleep') R(x0 + 6, y0 + 8, 1, 1, MOUTH);
+      else if (expr === 'worried') { R(x0 + 5, y0 + 8, 2, 1, MOUTH); R(x0 + 4, y0 + 7, 1, 1, MOUTH); R(x0 + 7, y0 + 7, 1, 1, MOUTH); }
+      else if (talking) R(x0 + 5, y0 + 7, 2, 2, MOUTH);
+      else R(x0 + 5, y0 + 8, 2, 1, MOUTH);
+    }
+  } else if (side) {
+    const ex = mx(8, 1);
+    if (expr === 'panic') { R(x0 + mx(7, 2), y0 + 4, 2, 2, '#fffaf0'); R(x0 + ex, y0 + 5, 1, 1, EYE); }
+    else if (expr === 'sleep' || expr === 'blink' || expr === 'happy') R(x0 + mx(8, 2), y0 + 5 + (expr === 'happy' ? 0 : 1), 2, 1, EYE);
+    else R(x0 + ex, y0 + 5, 1, 2, EYE);
+    if (lk.acc === 'glasses' && expr !== 'panic') {
+      const F = '#6a4230'; R(x0 + mx(7, 3), y0 + 4, 3, 1, F); R(x0 + mx(7, 3), y0 + 7, 3, 1, F); R(x0 + mx(9, 1), y0 + 5, 1, 2, F); R(x0 + mx(4, 3), y0 + 5, 3, 1, F);
+    }
+    R(x0 + mx(8, 1), y0 + 7, 1, 1, BLUSH);
+    R(x0 + mx(9, 1), y0 + 8, 1, 1, talking || expr === 'happy' || expr === 'panic' ? '#e07a7a' : MOUTH);
+  }
+
+  // --- аксесуари ---
+  const A = (x, y, w, h, c) => R(x0 + (side ? mx(x, w) : x), y0 + y, w, h, c);
+  if (lk.acc === 'star' && dir !== 'up') {               // зіркова шпилька GEMINI (мерехтить)
+    const st = Math.floor(time * 1.5 + r.seed) % 3 ? '#ffe070' : '#fffbe0';
+    A(9, 0, 1, 3, st); A(8, 1, 3, 1, st);
+    if (st === '#fffbe0') lights.push({ x: x0 + (side ? mx(9, 1) : 9), y: y0 + 1, r: 5, c: '#ffe070', a: 0.4, glow: 0.3 });
+  } else if (lk.acc === 'goggles') {                     // інженерні гогли на лобі
+    A(1, 2, 10, 1, '#4a5458'); if (dir !== 'up') { A(3, 2, 2, 1, '#8ae0d0'); A(7, 2, 2, 1, '#8ae0d0'); }
+  } else if (lk.acc === 'cap') { A(1, -1, 10, 3, lk.top); A(2, -1, 3, 1, topL); if (dir === 'down') A(1, 2, 10, 1, topD); else if (side) A(8, 2, 4, 1, topD); }
+  else if (lk.acc === 'beanie') { A(1, -1, 10, 3, lk.trim); A(1, 1, 10, 1, shade(lk.trim, -0.2)); A(5, -2, 2, 1, '#fff6e8'); }
+  else if (lk.acc === 'bow') A(8, -1, 3, 2, '#e8608a');
+  else if (lk.acc === 'flower') { A(9, 0, 2, 2, '#ff8ab0'); A(9, 0, 1, 1, '#ffe070'); }
+  else if (lk.acc === 'headband') A(1, 2, 10, 1, lk.trim);
+
+  // --- реквізит і ефекти станів ---
+  if (anim === 'drink') {                                // чашка кави / паперовий стаканчик
+    const h = hands[1] || hands[0], cx = x0 + h[0] + (side ? (LF ? -1 : 1) : -1), cy = y0 + h[1] - 2;
+    const mug = r.cup !== 'paper';
+    R(cx - 1, cy - 1, 4, 5, CH_OUT); R(cx, cy, 2, 3, mug ? '#f4ecd8' : '#f8f8f0'); R(cx, cy + 1, 2, 1, mug ? '#c8743c' : '#4a8ad8');
+    if (mug && !r.sip) steam(cx + 1, cy - 1, 2, 0.6);
+  }
+  if (anim === 'think') {                                // хмаринка думок із «…»
+    const cx = fx + 7, cy = y0 - 7, lt = '#fffaf0';
+    R(cx - 6, cy + 3, 4, 4, CH_OUT); R(cx - 8, cy + 6, 3, 3, CH_OUT);          // хвостик-кружечки
+    R(cx - 4, cy - 3, 9, 6, CH_OUT); R(cx - 3, cy - 4, 7, 8, CH_OUT);          // заокруглений контур
+    R(cx - 3, cy - 2, 7, 4, lt); R(cx - 2, cy - 3, 5, 6, lt);
+    R(cx - 5, cy + 4, 2, 2, lt); R(cx - 7, cy + 7, 1, 1, lt);
+    const n = Math.floor(time * 2.5 + r.seed) % 4;
+    for (let i = 0; i < 3; i++) R(cx - 3 + i * 3, cy, 1, 1, i < n ? '#5a3a30' : '#b8a898');
+  }
+  if (anim === 'panic') {                                // піт та іскри при помилці
+    const ph = (time * 1.6 + r.seed) % 1;
+    g.globalAlpha = 1 - ph * 0.7;
+    R(x0 + 11, y0 + 1 + Math.floor(ph * 5), 1, 2, '#7ac8ff'); R(x0 - 1, y0 + 3 + Math.floor(((ph + 0.5) % 1) * 5), 1, 2, '#7ac8ff');
+    g.globalAlpha = 1;
+    for (let i = 0; i < 4; i++) {
+      if (hash(Math.floor(time * 12) + i * 7 + r.seed) < 0.5) continue;
+      const ang = hash(i * 13 + Math.floor(time * 6) + r.seed) * Math.PI * 2, d = 8 + hash(i + Math.floor(time * 9)) * 3;
+      const sx2 = fx + Math.round(Math.cos(ang) * d), sy2 = y0 + 4 + Math.round(Math.sin(ang) * d * 0.7);
+      R(sx2, sy2, 1, 1, '#fff4a0'); R(sx2 - 1, sy2, 1, 1, '#ffb040'); R(sx2 + 1, sy2, 1, 1, '#ffb040');
+      lights.push({ x: sx2, y: sy2, r: 5, c: '#ffb040', a: 0.5, glow: 0.4 });
+    }
+  }
+  // відсвіт монітора на потилиці працюючого персонажа
+  if (working && !r.busy) {
     const fl = 0.35 + 0.25 * Math.sin(time * 9 + r.seed) + (hash(Math.floor(time * 14) + r.seed) > 0.85 ? 0.2 : 0);
     const c = hash(Math.floor(time * 3) + r.seed) > 0.5 ? '90,255,208' : '106,200,255';
-    R(x0 + 1, y0 + 3, 10, 1, `rgba(${c},${fl})`); R(x0 + 2, y0 + 4, 8, 1, `rgba(${c},${fl * 0.5})`); R(x0 + 5, y0 + 1, 2, 1, `rgba(${c},${fl * 0.6})`);
+    R(x0 + 1, y0 + 1, 10, 1, `rgba(${c},${fl})`); R(x0 + 2, y0 + 2, 8, 1, `rgba(${c},${fl * 0.5})`);
+    R(x0 + 2, y0 + 9, 8, 1, `rgba(${c},${fl * 0.35})`);
   }
 }
 function drawCat() {
   const c = cat, fx = Math.round(c.x), fy = Math.round(c.y), L = c.dir === 'left';
   const O = '#e0802c', OD = '#a8521a', OL = '#f6b060', Wc = '#fff0dc';
-  const x0 = fx - 6, y0 = fy - 9, CWD = 13;
+  const x0 = fx - 6, y0 = fy - 9 - catHop(), CWD = 13;   // v2.3: підскок після погладжування
   const P = (x, y, w, h) => [L ? CWD - x - w : x, y, w, h];
   const fill = (list) => {
     for (const [x, y, w, h] of list) R(x0 + x - 1, y0 + y - 1, w + 2, h + 2, OUT);
@@ -1882,6 +2117,169 @@ function drawSignText() {
 }
 
 // ==========================================================================
+//   v2.3: ІНТЕРАКТИВНІСТЬ — клік по коту й персонажах
+// ==========================================================================
+// Реакції суто візуальні: не чіпають r.tasks / r.path / atDesk, тож завдання й маршрут не збиваються.
+const EMOTE_ICONS = {           // 7×6, кольори: R/W/Y/G/B/K
+  heart: ['.RR.RR.', 'RRWRRRR', 'RRRRRRR', '.RRRRR.', '..RRR..', '...R...'],
+  bulb: ['..YYY..', '.YWYYY.', '.YYYYY.', '..YYY..', '..GGG..', '...G...'],
+  sweat: ['...B...', '..BBB..', '.BWBBB.', '.BWBBB.', '.BBBBB.', '..BBB..'],
+  smile: ['.YYYYY.', 'YYKYKYY', 'YYYYYYY', 'YKYYYKY', 'YYKKKYY', '.YYYYY.'],
+};
+const EMOTE_COLORS = { R: '#e8445a', W: '#fff8f0', Y: '#ffd24a', G: '#8a8a9a', B: '#6ab8f0', K: '#5a3a20' };
+const REACT_DUR = { wave: 1.8, jump: 1.6, emote: 2.0 };
+
+/** Клік по персонажу: махає, підстрибує або показує емоцію (зайнятий роботою — крапля поту / лампочка). */
+function pokeRobot(r) {
+  if (!r || r.hidden || r.busy) return null;
+  const st = r.ai && r.ai.state;
+  let kind, emote;
+  if (r.atDesk && r.mode() === 'WORKING') { kind = 'emote'; emote = st === 'THINKING' ? 'bulb' : 'sweat'; }
+  else if (r.pose === 'sleep') { kind = 'emote'; emote = 'heart'; }
+  else if (st === 'ERROR') { kind = 'emote'; emote = 'sweat'; }
+  else { kind = pick(['wave', 'jump', 'wave', 'jump', 'emote']); emote = pick(['heart', 'smile', 'bulb', 'smile']); }
+  r.react = { kind, emote, t: 0, dur: REACT_DUR[kind] };
+  return r.react;
+}
+
+/** Клік по коту: зупиняється, муркоче й підстрибує, злітає сердечко, лунає піксельне «няв». */
+function petCat() {
+  cat.path = []; cat.next = null; cat.moving = false;
+  cat.state = 'purr'; cat.friend = null; cat.t = rand(2.6, 3.4);
+  cat.pet = { t: 0, dur: 1.8 };
+  catSay(pick(['Мрр ♥', 'Няв!', 'Муррр ♥', 'Мяу? ♥']), 1.8);
+  meow();
+  return cat.pet;
+}
+function catHop() {
+  const p = cat.pet;
+  if (!p || p.t > 0.5) return 0;
+  return Math.round(Math.sin(p.t / 0.5 * Math.PI) * 4);
+}
+function updateReactions(dt) {
+  if (cat.pet && (cat.pet.t += dt) >= cat.pet.dur) cat.pet = null;
+}
+
+// М'яке піксельне «няв» через Web Audio API (без аудіофайлів): трикутник + тихий квадрат
+// для «чіптюн»-тембру, низькочастотний фільтр формує голосну «м-я-у».
+let audioCtx = null;
+function meow() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return false;
+  try {
+    audioCtx = audioCtx || new AC();
+    if (audioCtx.state === 'suspended' && audioCtx.resume) audioCtx.resume();
+    const t = audioCtx.currentTime + 0.01, end = t + 0.55, pitch = rand(0.92, 1.12);
+    const flt = audioCtx.createBiquadFilter(), gain = audioCtx.createGain();
+    flt.type = 'lowpass'; flt.Q.value = 3;
+    flt.frequency.setValueAtTime(700, t); flt.frequency.linearRampToValueAtTime(2300, t + 0.14);
+    flt.frequency.exponentialRampToValueAtTime(650, end);
+    gain.gain.setValueAtTime(0.0001, t); gain.gain.exponentialRampToValueAtTime(0.16, t + 0.05);
+    gain.gain.setValueAtTime(0.16, t + 0.28); gain.gain.exponentialRampToValueAtTime(0.0001, end);
+    flt.connect(gain); gain.connect(audioCtx.destination);
+    for (const [type, vol, det] of [['triangle', 1, 0], ['square', 0.18, 6]]) {
+      const o = audioCtx.createOscillator(), og = audioCtx.createGain();
+      o.type = type; o.detune.value = det; og.gain.value = vol;
+      o.frequency.setValueAtTime(480 * pitch, t);
+      o.frequency.linearRampToValueAtTime(820 * pitch, t + 0.13);
+      o.frequency.exponentialRampToValueAtTime(560 * pitch, t + 0.34);
+      o.frequency.exponentialRampToValueAtTime(400 * pitch, end);
+      o.connect(og); og.connect(flt); o.start(t); o.stop(end + 0.02);
+    }
+    return true;
+  } catch { return false; }
+}
+
+/** Екранні координати (CSS px) → координати світу. */
+function toWorld(clientX, clientY) {
+  const dpr = window.devicePixelRatio || 1;
+  return { x: (clientX * dpr - OX) / S - OFFX, y: (clientY * dpr - OY) / S - OFFY };
+}
+/** Що під курсором: {kind: 'robot', r} | {kind: 'cat'} | null (передній план — більший y). */
+function hitTest(wx, wy) {
+  const hits = [];
+  for (const r of robots) {
+    if (r.hidden) continue;
+    const seated = r.pose === 'sit' || r.pose === 'sleep';
+    if (wx >= r.x - 8 && wx <= r.x + 8 && wy >= r.y - (seated ? 17 : 20) && wy <= r.y + 2) hits.push({ kind: 'robot', r, y: r.y });
+  }
+  if (wx >= cat.x - 8 && wx <= cat.x + 8 && wy >= cat.y - 12 && wy <= cat.y + 2) hits.push({ kind: 'cat', y: cat.y });
+  hits.sort((a, b) => b.y - a.y);
+  return hits[0] || null;
+}
+function interactAt(wx, wy) {
+  const h = hitTest(wx, wy);
+  if (!h) return null;
+  if (h.kind === 'cat') petCat(); else if (!pokeRobot(h.r)) return null;
+  return h.kind;
+}
+screenCv.addEventListener('click', e => { const p = toWorld(e.clientX, e.clientY); interactAt(p.x, p.y); });
+screenCv.addEventListener('mousemove', e => {
+  const p = toWorld(e.clientX, e.clientY), cur = hitTest(p.x, p.y) ? 'pointer' : '';
+  if (screenCv.style.cursor !== cur) screenCv.style.cursor = cur;
+});
+screenCv.addEventListener('mouseleave', () => { screenCv.style.cursor = ''; });
+
+/** Піксельний емодзі-бабл над персонажем (екранна роздільність, але «пікселями світу»). */
+function drawEmote(wx, wy, icon, alpha) {
+  const rows = EMOTE_ICONS[icon];
+  if (!rows) return;
+  const u = Math.max(1, Math.round(S)), bw = 11 * u, bh = 10 * u;
+  const bx = Math.round(sx(wx) - bw / 2), by = Math.round(sy(wy) - bh);
+  sctx.save(); sctx.globalAlpha = alpha;
+  pixelBox(bx, by, bw, bh, u, '#fff8ea', '#7a4a2a');
+  sctx.fillStyle = '#7a4a2a'; sctx.fillRect(bx + 5 * u, by + bh, u, u);      // «носик» бабла
+  rows.forEach((row, y) => {
+    for (let x = 0; x < row.length; x++) {
+      const c = EMOTE_COLORS[row[x]];
+      if (c) { sctx.fillStyle = c; sctx.fillRect(bx + (2 + x) * u, by + (2 + y) * u, u, u); }
+    }
+  });
+  sctx.restore();
+}
+function emoteFor(r, headTop) {
+  const re = r.react;
+  if (!re || !re.emote) return;
+  const k = re.t / re.dur, rise = Math.min(1, re.t / 0.25) * 2;
+  drawEmote(r.x + (r.bubble ? 14 : 0), headTop - rise, re.emote, k > 0.8 ? (1 - k) / 0.2 : 1);
+}
+/** Піксель «світу» прямо на екранному шарі (поверх табличок і хмаринок). */
+function ovPix(wx, wy, w, h, c) {
+  sctx.fillStyle = c;
+  sctx.fillRect(Math.round(sx(wx)), Math.round(sy(wy)), Math.ceil(w * S), Math.ceil(h * S));
+}
+/** Сердечко, що плавно злітає над котом після погладжування (оверлей — не ховається за бульбашкою). */
+function drawCatHeart() {
+  const p = cat.pet;
+  if (!p) return;
+  const k = p.t / p.dur, x = Math.round(cat.x) + (cat.dir === 'left' ? -9 : 5) + Math.round(Math.sin(p.t * 5) * 1.5);
+  const y = Math.round(cat.y - 10 - k * 16);
+  const px = [[0, 0], [1, 0], [3, 0], [4, 0], [0, 1], [1, 1], [2, 1], [3, 1], [4, 1], [1, 2], [2, 2], [3, 2], [2, 3]];
+  sctx.save(); sctx.globalAlpha = k > 0.6 ? (1 - k) / 0.4 : 1;
+  for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) for (const [hx, hy] of px) ovPix(x + hx + dx, y + hy + dy, 1, 1, CH_OUT);
+  for (const [hx, hy] of px) ovPix(x + hx, y + hy, 1, 1, '#ff5a7a');
+  ovPix(x, y, 1, 1, '#ffc0cc');
+  sctx.restore();
+}
+/** Солодкий сон: z Z z злітають збоку від голови (оверлей — поверх таблички з ім'ям). */
+function drawSleepZ(r) {
+  const y0 = Math.round(r.y) - 15;
+  sctx.save();
+  for (let i = 0; i < 3; i++) {
+    const ph = (time * 0.45 + i / 3 + r.seed) % 1, s = i === 1 ? 4 : 3;
+    const zx = Math.round(r.x) + 8 + Math.round(Math.sin(ph * 6 + i) * 1.5) + i * 2, zy = y0 + 4 - Math.floor(ph * 14);
+    sctx.globalAlpha = Math.min(1, (1 - ph) * 1.6);
+    const Z = (x, y, w) => { ovPix(x, y, w, 1, '#f4f0ff'); };
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+      ovPix(zx + dx, zy + dy, s, 1, '#5a4a7a'); ovPix(zx + dx, zy + s - 1 + dy, s, 1, '#5a4a7a');
+      for (let k = 1; k < s - 1; k++) ovPix(zx + s - 1 - k + dx, zy + k + dy, 1, 1, '#5a4a7a');
+    }
+    Z(zx, zy, s); for (let k = 1; k < s - 1; k++) Z(zx + s - 1 - k, zy + k, 1); Z(zx, zy + s - 1, s);
+  }
+  sctx.restore();
+}
+
+// ==========================================================================
 //   ГОЛОВНИЙ ЦИКЛ
 // ==========================================================================
 function update(dt) {
@@ -1891,6 +2289,7 @@ function update(dt) {
   updateChats(dt);
   updateRaid(dt);
   updateCat(dt);
+  updateReactions(dt);
   updateParticles(dt);
 }
 function render() {
@@ -1945,6 +2344,7 @@ function drawOverlays() {
     if (v.say && v.x < VX1) drawBubble(clamp(v.x + 40, VX0 + 30, VX1 - 30), v.y - 6, v.say);
   }
   if (cat.bubble) drawBubble(cat.x, cat.y - 11, cat.bubble.text, { fill: '#fff4e0', stroke: '#8a4a1a', color: '#6a3a10' });
+  drawCatHeart();
   const vis = robots.filter(r => !r.hidden).sort((a, b) => a.y - b.y);
   for (const r of vis) {
     if (r.atDesk && !r.busy) { // за столом: табличка і статус під кріслом, щоб не закривати монітор
@@ -1952,11 +2352,14 @@ function drawOverlays() {
       drawNeonLabel(r.x, top + lh, r.name, r.neon);
       drawStatusTag(r.x, top + lh + 1 + tagHeight(), WORK_STATUSES[r.statusIdx], r.neon);
       if (r.bubble) drawBubble(r.x, r.y - 19, r.bubble.text);
+      emoteFor(r, r.y - 19 - (animOf(r) === 'think' ? 12 : 0));
       continue;
     }
-    const headTop = r.y - (r.pose === 'sit' ? 15 : 18) - 3;
+    const headTop = r.y - (r.pose === 'sit' || r.pose === 'sleep' ? 15 : 18) - 3 - reactHop(r.react);
     const lh = drawNeonLabel(r.x, headTop, r.name, r.neon);
     if (r.bubble) drawBubble(r.x, headTop - lh - 1, r.bubble.text);
+    if (r.pose === 'sleep' && !r.busy) drawSleepZ(r);
+    emoteFor(r, headTop - lh - 1);
   }
 }
 let lastT = performance.now();

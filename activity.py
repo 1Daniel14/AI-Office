@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-AI OFFICE v2.2 — модель активності ШІ-агентів (без HTTP, без рендерингу).
+AI OFFICE v2.3 — модель активності ШІ-агентів (без HTTP, без рендерингу).
 
 Два класи джерел:
   * сесійні — явні події життєвого циклу з ідентифікатором сесії:
@@ -240,7 +240,9 @@ class AgentInfo:
     def __init__(self, name: str):
         self.name = name
         self.estimated: dict[str, Estimated] = {}
-        self.last_exact = 0.0            # остання сесійна подія (для придушення імпульсних)
+        self.last_exact = 0.0            # остання сесійна подія будь-якого джерела (для last_event)
+        self.last_strict = 0.0           # v2.3: остання подія НЕ браузерної сесії (hooks/API) — придушує імпульсні
+        self.browser_busy_at = 0.0       # v2.3: коли браузерна сесія агента востаннє генерувала відповідь
         self.last_source = ""            # сесійне джерело, яке востаннє надсилало події
         self.last_detail = ""
         self.error_at = 0.0
@@ -453,6 +455,8 @@ class ActivityModel:
             late = ts < s.last_ts - LATE_TOLERANCE
             s.last_event = now
             a.last_exact = now
+            if source != "browser":
+                a.last_strict = now
             a.last_source = source
             st = self._stat(source)
             st["last_ok"] = now
@@ -559,6 +563,8 @@ class ActivityModel:
                     a.error_at, a.error_detail = now, s.error_detail
                     s.detail = s.error_detail
                     end_status = "error"
+            if source == "browser" and (was_busy or s.busy):
+                a.browser_busy_at = now        # v2.3: межа «поглинання» імпульсів вікна (див. _snapshot)
             self._track(s, was_busy, ts, end_status, restart,
                         "cancelled" if was_task else "completed", tool_added)
             return {"ok": True, "agent": agent, "session": sid, "late": late,
@@ -688,6 +694,8 @@ class ActivityModel:
                     if s.busy:          # статистика підхоплює незакритий рядок попереднього запуску
                         self._rec("task_begin", sid, agent, source, s.confidence, s.started())
                     a.last_exact, a.last_source = now, source
+                    if source != "browser":
+                        a.last_strict = now
                     n += 1
                     self._note(f"{agent}: сесію {sid[:12]} відновлено після перезапуску трекера")
                 except (KeyError, TypeError, ValueError):
@@ -698,7 +706,13 @@ class ActivityModel:
     def _snapshot(self, a: AgentInfo, now: float) -> dict:
         sessions = [s for s in self.sessions.values() if s.agent == a.name]
         active = [s for s in sessions if s.busy]
-        suppress = bool(sessions) or (a.last_exact and now - a.last_exact < EXACT_SUPPRESS)
+        # v2.3 — гібридний трекінг. Hooks/API-сесії (навіть вільні) придушують імпульсні джерела, як і раніше.
+        # Браузерна вкладка — лише поки в ній ПРЯМО ЗАРАЗ іде генерація: відкрита порожня вкладка
+        # (сесій 0/1) не вимикає резервне відстеження десктопного додатка (Enter/клік у вікні).
+        strict = [s for s in sessions if s.source != "browser"]
+        suppress = bool(strict) or bool(a.last_strict and now - a.last_strict < EXACT_SUPPRESS)
+        if any(s.busy for s in sessions if s.source == "browser"):
+            a.browser_busy_at = now
 
         state, started, detail, source, conf, tool = IDLE, None, "", None, None, ""
         est_driver = None
@@ -726,7 +740,9 @@ class ActivityModel:
                 # сесій зараз немає, але сесійне джерело підключене (уже надсилало події)
                 source, conf, detail = a.last_source, SOURCES[a.last_source][0], a.last_detail
             if state == IDLE and not suppress:
-                live = [e for e in a.estimated.values() if e.active(now)]
+                # імпульси, що сталися до/під час браузерної генерації, вже «поглинуті» точним джерелом
+                # (Enter, що надіслав запит у вкладці, не має тримати агента після task_end)
+                live = [e for e in a.estimated.values() if e.active(now) and e.last > a.browser_busy_at]
                 if live:
                     e = max(live, key=lambda e: e.last)
                     state, started, detail, source, conf = WORKING, e.streak_start or e.last, e.detail, e.source, ESTIMATED

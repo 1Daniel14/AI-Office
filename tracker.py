@@ -12,7 +12,8 @@ AI OFFICE — локальний трекер активності ШІ-аген
     сесії перевіряється за PID процесу-власника / heartbeat / давністю подій.
   * ПРИБЛИЗНІ джерела (estimated, резерв) — вмикаються лише коли точних немає:
       - CLAUDE: найсвіжіший mtime файлів у ~/.claude/ (10 с);
-      - GEMINI / GPT: Enter/клік у вікні Gemini / ChatGPT (20 с);
+      - GEMINI / GPT / CLAUDE: Enter/клік у вікні/PWA Gemini, AI Studio, ChatGPT, Claude (20 с);
+        вимикається лише поки браузерна вкладка агента ПРЯМО ЗАРАЗ генерує (v2.3);
       - POST/GET /api/activity (старий API).
   * HTTP (лише 127.0.0.1):
       GET  /api/status            — стан усіх агентів (JSON, поле working збережено)
@@ -55,7 +56,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-__version__ = "2.2"
+__version__ = "2.3"
 IS_WIN = sys.platform == "win32"
 
 try:
@@ -135,10 +136,16 @@ OWNER_RULES = {
 NODE_NAMES = {"node", "node.exe", "bun", "bun.exe"}
 
 # Правила розпізнавання вікон: (агент, regex заголовка, імена процесів)
+# v2.3: десктопні клієнти й PWA (Edge/Chrome «Встановити як застосунок»), заголовки — без регістру.
+# «Claude Code» у заголовку термінала — це CLI (його відстежують hooks/файли), не десктопний Claude.
 WINDOW_RULES = [
-    ("GPT", re.compile(r"chatgpt", re.I), {"chatgpt.exe"}),
-    ("GEMINI", re.compile(r"\bgemini\b", re.I), {"gemini.exe"}),
+    ("GPT", re.compile(r"chat\s?gpt", re.I), {"chatgpt.exe"}),
+    ("GEMINI", re.compile(r"\bgemini\b|\bai\s+studio\b", re.I), {"gemini.exe", "googleaistudio.exe"}),
+    ("CLAUDE", re.compile(r"\bclaude\b(?!\s*code)", re.I), {"claude.exe"}),
 ]
+# Процеси, у яких «claude.exe» — це Claude Code CLI в консолі, а не десктопний застосунок
+CONSOLE_PROCS = {"windowsterminal.exe", "conhost.exe", "openconsole.exe", "cmd.exe", "powershell.exe",
+                 "pwsh.exe", "wezterm-gui.exe", "alacritty.exe", "mintty.exe"}
 SELF_TITLE = re.compile(r"AI OFFICE", re.I)
 # Редактори, де «gemini.py» у заголовку — це не робота агента
 EDITOR_PROCS = {"code.exe", "cursor.exe", "windsurf.exe", "devenv.exe", "notepad++.exe", "sublime_text.exe",
@@ -249,6 +256,8 @@ def classify(info: dict | None) -> str | None:
     if proc in EDITOR_PROCS:
         return None
     for name, rx, _procs in WINDOW_RULES:
+        if name == "CLAUDE" and proc in CONSOLE_PROCS:
+            continue        # Claude Code CLI у терміналі — для нього є hooks і ~/.claude
         if rx.search(title):
             return name
     return None
@@ -520,7 +529,7 @@ class Tracker:
                               "gemini": Path.home() / ".gemini" / "settings.json"}
         self.integrations = IntegrationMonitor(self.data_dir, settings_files)
         self.model.set_available("CLAUDE", "files", CLAUDE_HOLD, fallback and claude_dir.is_dir())
-        for n in ("GEMINI", "GPT"):
+        for n in ("GEMINI", "GPT", "CLAUDE"):
             self.model.set_available(n, "window", APP_HOLD, fallback and IS_WIN and kb is not None)
         self.token = TokenStore(token_dir or self.data_dir)
         self.active: dict = {"title": "", "process": "", "agent": None}
