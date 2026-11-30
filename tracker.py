@@ -24,7 +24,8 @@ AI OFFICE — локальний трекер активності ШІ-аген
       GET  /api/activity?agent=X  — те саме для простих клієнтів
       POST /api/pair              — видає токен розширенню браузера
       POST /api/heartbeat, /api/bye — життєвий цикл вікна симулятора
-      GET  /                      — сам симулятор (index.html, game.js)
+      GET  /                      — сам симулятор (index.html, game.js, sound.js)
+      GET  /dialogues.json        — v2.4: репліки персонажів (спершу файл поруч із .exe / tracker.py)
   * Захист: перевірка Host (DNS rebinding), запити з чужих сайтів (Origin /
     Sec-Fetch-Site) не можуть змінювати стан; /api/event — лише з токеном.
   * Відкриває симулятор у чистому вікні Edge/Chrome (--app) і завершується,
@@ -56,7 +57,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-__version__ = "2.3"
+__version__ = "2.4"
 IS_WIN = sys.platform == "win32"
 
 try:
@@ -82,6 +83,29 @@ ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 APP_DIR = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent
 # Постійні дані (профіль вікна Edge/Chrome, налаштування симулятора в localStorage)
 DATA_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share") / "AI-Office"
+DIALOGUES = "dialogues.json"
+MAX_DIALOGUES = 512 * 1024   # байт: більший файл не віддаємо (симулятор візьме вбудовані репліки)
+
+
+def dialogues_path() -> Path | None:
+    """v2.4: файл реплік, який користувач може редагувати: поруч із .exe / tracker.py, інакше — вбудований."""
+    for base in (APP_DIR, ROOT):
+        f = base / DIALOGUES
+        if f.is_file():
+            return f
+    return None
+
+
+def ensure_user_dialogues() -> None:
+    """У .exe вбудований dialogues.json лежить у тимчасовій папці — копіюємо зразок поруч із .exe (один раз)."""
+    if not FROZEN:
+        return
+    dst, src = APP_DIR / DIALOGUES, ROOT / DIALOGUES
+    try:
+        if not dst.exists() and src.is_file():
+            dst.write_bytes(src.read_bytes())
+    except OSError:
+        pass    # папка лише для читання — користуємося вбудованим файлом
 
 
 def setup_log() -> Path | None:
@@ -520,8 +544,14 @@ class Tracker:
         if restored and verbose:
             print(f"[{now_str()}] Відновлено живих сесій після перезапуску: {restored}")
         if self.stats is not None:
-            # незакриті завдання попереднього запуску (сесію не відновлено) — за часом останньої події
-            closed = self.stats.close_orphans()
+            # v2.4: незакриті завдання точних джерел, чия сесія ще може продовжитись (процес живий, просто
+            # трекер перезапустився) — чекаємо першої події завдання (tool_start …) і продовжуємо той самий рядок
+            keep = [o["key"] for o in self.stats.orphan_info()
+                    if o["source"] in act.SESSION_SOURCES and o["source"] != "browser"
+                    and self.model.mark_resumable(o["key"], o["agent"], o["start"], o["last"])]
+            keep += [k for k in self.model.resumable if k not in keep]
+            # решта незакритих завдань попереднього запуску — закриваються за часом останньої події
+            closed = self.stats.close_orphans(keep)
             if closed and verbose:
                 print(f"[{now_str()}] Статистика: закрито незавершених записів попереднього запуску: {closed}")
         if settings_files is None:
@@ -783,6 +813,22 @@ def make_handler(tracker: Tracker, port: int = DEFAULT_PORT):
             self.end_headers()
             self.wfile.write(body)
 
+        def _dialogues(self) -> None:
+            """v2.4: репліки віддаються як є (перевіряє й нормалізує симулятор; є вбудований фолбек)."""
+            f = dialogues_path()
+            try:
+                body = f.read_bytes() if f is not None and f.stat().st_size <= MAX_DIALOGUES else None
+            except OSError:
+                body = None
+            if body is None:
+                return self._json(404, {"ok": False, "error": "dialogues.json не знайдено"})
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(body)
+
         def _deny(self, code: int = 403, msg: str = "заборонено") -> None:
             return self._json(code, {"ok": False, "error": msg})
 
@@ -826,6 +872,8 @@ def make_handler(tracker: Tracker, port: int = DEFAULT_PORT):
                     return self._activity({k: v[0] for k, v in q.items()})
                 return self._json(404, {"ok": False, "error": "not found"})
             p = url.path
+            if p == "/" + DIALOGUES:
+                return self._dialogues()
             if p != "/" and (Path(p).suffix.lower() not in STATIC_EXT or "/." in p):
                 self.send_error(404)
                 return
@@ -1002,6 +1050,7 @@ def main() -> int:
     print(f"[{now_str()}] AI OFFICE v{__version__} старт (frozen={FROZEN}, ресурси={ROOT})")
 
     data_dir = Path(args.data_dir) if args.data_dir else DATA_DIR
+    ensure_user_dialogues()
     # Порт: спершу запитаний; якщо він зайнятий іншим AI Office — під'єднуємося до нього;
     # якщо чужою програмою — пробуємо наступні (крім --strict-port), а hooks і
     # розширення знайдуть фактичний порт через server.json / пошук.

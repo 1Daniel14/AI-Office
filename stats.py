@@ -18,6 +18,8 @@ AI OFFICE v2.2 — локальна історія активності аген
   * «підхоплюються», якщо сесію відновлено (процес Claude/Gemini ще живий) — та сама зміна триває;
   * інакше закриваються за часом ОСТАННЬОЇ події/heartbeat (last_ts), status='error', recovered=1 —
     відпрацьований час не губиться, а час простою трекера не накручується.
+  * v2.4: рядки, чиї сесії очікують автопідхоплення (ActivityModel.resumable), лишаються «сиротами»
+    до першої події від живого процесу (тоді рядок продовжується) або до тайм-ауту (orphan_close).
 
 Кожна операція відкриває власне з'єднання й закриває його: файл бази не тримається відкритим
 (безпечно для кількох потоків, тестів у тимчасових папках і резервного копіювання).
@@ -204,10 +206,29 @@ class StatsStore:
                           (end, max(t["last"], end), end - t["start"], t["tools"], status, t["id"]))
 
     # --------------------------------------------------------- службове --
-    def close_orphans(self) -> int:
-        """Закриває незакриті рядки попереднього запуску за часом останньої події. Повертає кількість."""
+    def orphan_info(self) -> list[dict]:
+        """v2.4: незакриті рядки попереднього запуску: [{key, agent, source, start, last}]."""
         with self.lock:
-            items, self.orphans = list(self.orphans.values()), {}
+            return [{"key": k, "agent": t["agent"], "source": t["source"], "start": t["start"], "last": t["last"]}
+                    for k, t in self.orphans.items()]
+
+    def orphan_close(self, key: str) -> bool:
+        """v2.4: закриває один незакритий рядок (сесія так і не продовжилась після перезапуску)."""
+        with self.lock:
+            t = self.orphans.pop(key, None)
+            if t is None:
+                return False
+            with closing(self._connect()) as c, c:
+                c.execute("UPDATE tasks SET end_ts=?, duration=?, status='error', recovered=1 WHERE id=?",
+                          (t["last"], t["last"] - t["start"], t["id"]))
+            return True
+
+    def close_orphans(self, keep=()) -> int:
+        """Закриває незакриті рядки попереднього запуску за часом останньої події (крім keep). Повертає кількість."""
+        with self.lock:
+            keep = set(keep)
+            items = [t for k, t in self.orphans.items() if k not in keep]
+            self.orphans = {k: t for k, t in self.orphans.items() if k in keep}
             if not items:
                 return 0
             with closing(self._connect()) as c, c:
@@ -245,6 +266,8 @@ class StatsStore:
             rows = [r + (False,) for r in q.fetchall()]
         for t in self.open.values():
             rows.append((t["agent"], t["accuracy"], t["start"], now, t["tools"], "active", True))
+        for t in self.orphans.values():     # v2.4: очікують підхоплення — час до останньої події вже відпрацьовано
+            rows.append((t["agent"], t["accuracy"], t["start"], t["last"], t["tools"], "active", False))
         return rows
 
     @staticmethod

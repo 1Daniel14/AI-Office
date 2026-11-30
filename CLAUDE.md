@@ -17,6 +17,15 @@
   Ігровий стан робота (`atDesk`, `tasks`, `mode()`) відокремлений від реального стану ШІ (`robot.ai`).
   v2.3: персонажі — `lookFor()` (фірмові образи CLAUDE/GEMINI/GPT, кастомні — з хешу імені), `animOf()` (стан → анімація),
   кліки (`hitTest`/`pokeRobot`/`petCat`, «няв» — Web Audio). Реакції на клік лише візуальні (`r.react`), не чіпають `tasks`/`path`.
+  v2.4: репліки — `parseDialogues()`/`linesFor()`/`chatFor()` з `dialogues.json` (вбудований фолбек `BUILTIN_DIALOGUES`);
+  події — `startEvent()`/`triggerRandomEvent()`/`updateEvents()` (`officeEv`, `weatherNow()`, `blackoutK()`), лише для
+  вільних персонажів, без впливу на `r.ai`/трекінг.
+- `sound.js` — звуковий рушій (Web Audio, процедурний синтез, без аудіофайлів): `AIOfficeSound.createSound()` →
+  `Sound.play()`/`tick()`; налаштування в `localStorage` (`ai-office-sound`). Завантажується перед `game.js`.
+- `dialogues.json` — репліки персонажів для користувача (`GET /dialogues.json`: спершу файл поруч із `.exe`/`tracker.py`).
+- Автопідхоплення (v2.4): `ActivityModel.resumable` — завдання, перервані перезапуском трекера (з `sessions.json` або
+  незакритих рядків `stats.db`); `tool_start`/`tool_end`/`thinking`/`waiting` від живого процесу відновлює явне завдання.
+  Без такого сигналу `tool_start` без `task_start` — неявне фонове завдання (не змінювати).
 - `integrations/` — hooks Claude Code / Gemini CLI, браузерне розширення MV3 (див. `integrations/README.md`),
   майстер `integrations/setup.js` (меню — `setup_integrations.bat`).
 - Стан у `%LOCALAPPDATA%/AI-Office/`: `api_token`, `server.json` (фактичний порт), `sessions.json`, `integrations.json`, `stats.db`.
@@ -34,7 +43,7 @@
 - Сервер — тільки `127.0.0.1`; endpoint-и, що змінюють стан, захищені (токен / перевірка Origin і Host).
 - Зберігати сумісність API: `/api/status` (поле `working`), `/api/health`, `/api/activity`, `/api/heartbeat`, `/api/bye`, `/api/stats`.
 - Не змінювати без окремого запиту: зовнішність персонажів (з v2.3 — у стилі Stardew Valley), планування офісу, меблі, кота, діалоги, анімації,
-  погоду, сценку «Звільнити» (ТЦК). Без платних API нейромереж. Не погіршувати продуктивність.
+  погоду, події (v2.4), звуки, сценку «Звільнити» (ТЦК). Нові звуки — лише процедурні (Web Audio), без аудіофайлів. Без платних API нейромереж. Не погіршувати продуктивність.
 - Не переписувати `game.js` / `tracker.py` повністю без технічної необхідності — точкові зміни.
 - Глобальні конфіги користувача (`~/.claude/settings.json`, `~/.gemini/settings.json`) змінювати лише через
   інсталятори з попереднім переглядом і резервною копією.
@@ -59,8 +68,9 @@ node --test tests/js/
 ```
 Python-тести: `tests/test_activity.py` (логіка, фіктивний годинник), `tests/test_api.py` (справжній HTTP-сервер),
 `tests/test_stats.py` (історія/агрегати/відновлення, фіктивний годинник), `tests/test_stats_api.py` (`/api/stats`),
-`tests/test_hybrid_23.py` (гібрид розширення + вікна, правила заголовків). JS: `tests/js/v23.test.js` — стрімінг-детектор,
-зовнішність, анімації, кліки по коту/персонажах.
+`tests/test_hybrid_23.py` (гібрид розширення + вікна, правила заголовків), `tests/test_recovery_24.py` (автопідхоплення,
+`/dialogues.json`). JS: `tests/js/v23.test.js` — стрімінг-детектор, зовнішність, анімації, кліки по коту/персонажах;
+`tests/js/v24.test.js` — репліки, події, звук. `game_harness.js` завантажує `sound.js` + `game.js`.
 JS-тести: `tests/js/` — hooks, інсталятор, розширення, поведінка роботів (game.js у Node VM із заглушками canvas).
 
 ## Запуск

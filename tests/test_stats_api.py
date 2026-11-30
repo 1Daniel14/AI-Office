@@ -123,12 +123,48 @@ class StatsApiTest(unittest.TestCase):
         self.tracker.save_state(force=True)
         self.stop()                         # «аварія»: task_end так і не надійшов
         self.start()                        # новий трекер у тій самій папці даних
+        # v2.4: процес міг вижити — рядок чекає автопідхоплення (час до останньої події вже враховано)
+        self.assertIn("g-1", self.tracker.model.resumable)
+        g = self.stats()[1]["periods"]["all_time"]["agents"]["GEMINI"]
+        self.assertEqual(g["tasks_error"], 0)
+        self.assertFalse(g["active_now"])
+        self.assertGreaterEqual(g["work_seconds"], 0.25)
+        # подій так і не надійшло — після RESUME_TTL рядок закривається за останньою подією (error)
+        with self.tracker.model.lock:
+            self.tracker.model._expire_resumable(time.time() + trk.act.RESUME_TTL + 1)
         g = self.stats()[1]["periods"]["all_time"]["agents"]["GEMINI"]
         self.assertEqual(g["tasks_error"], 1)
         self.assertFalse(g["active_now"])
         self.assertGreaterEqual(g["work_seconds"], 0.25)
         self.assertLess(g["work_seconds"], 5)        # закрито за останньою подією, без накрутки
         self.assertTrue((self.dir / "stats.db").is_file())
+
+    def test_restart_mid_task_resumes_same_row(self):
+        """v2.4: трекер перезапустився посеред завдання, живий процес надіслав PreToolUse — той самий рядок."""
+        self.event(event="task_start", agent="CLAUDE", session_id="c-9", source="claude-hooks")
+        time.sleep(0.3)
+        self.tracker.save_state(force=True)
+        self.stop()
+        self.start()
+        r = self.event(event="tool_start", agent="CLAUDE", session_id="c-9", source="claude-hooks",
+                       tool="Bash", tool_id="t1")
+        self.assertEqual(r[1]["state"], "TOOL_USE")
+        st = self.req("GET", "/api/status")[1]["agents"]["CLAUDE"]
+        self.assertTrue(st["working"])
+        self.assertGreaterEqual(st["task_duration"], 0.25, "таймер продовжує початковий старт")
+        c = self.stats()[1]["periods"]["all_time"]["agents"]["CLAUDE"]
+        self.assertTrue(c["active_now"])
+        self.assertEqual(c["tasks_error"], 0)
+        self.event(event="tool_end", agent="CLAUDE", session_id="c-9", source="claude-hooks", tool_id="t1")
+        self.assertTrue(self.req("GET", "/api/status")[1]["agents"]["CLAUDE"]["working"], "між інструментами — за столом")
+        self.event(event="task_end", agent="CLAUDE", session_id="c-9", source="claude-hooks")
+        c = self.stats()[1]["periods"]["all_time"]["agents"]["CLAUDE"]
+        self.assertEqual((c["tasks_completed"], c["tasks_error"], c["tool_count"]), (1, 0, 1))
+        import sqlite3
+        from contextlib import closing
+        with closing(sqlite3.connect(str(self.dir / "stats.db"))) as db:
+            n = db.execute("SELECT COUNT(*) FROM tasks WHERE session_id='c-9'").fetchone()[0]
+        self.assertEqual(n, 1, "рядок продовжено, а не продубльовано")
 
 
 if __name__ == "__main__":

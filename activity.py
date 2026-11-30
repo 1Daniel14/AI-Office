@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-AI OFFICE v2.3 — модель активності ШІ-агентів (без HTTP, без рендерингу).
+AI OFFICE v2.4 — модель активності ШІ-агентів (без HTTP, без рендерингу).
 
 Два класи джерел:
   * сесійні — явні події життєвого циклу з ідентифікатором сесії:
@@ -24,6 +24,13 @@ AI OFFICE v2.3 — модель активності ШІ-агентів (без
 Статистика (v2.2): необов'язковий спостерігач ActivityModel.observer (stats.StatsStore) отримує
 переходи «сесія зайнята ↔ вільна» (task_begin / task_end зі статусом completed/cancelled/error),
 інструменти (task_tool) і події зайнятої сесії (task_touch). Лише метадані часу й кількості.
+
+Автопідхоплення (v2.4): якщо трекер перезапустився посеред завдання (task_start був ДО перезапуску),
+сесія потрапляє в «очікувані» (resumable): із sessions.json, коли живучість процесу невідома, або з
+незакритого рядка stats.db. Перша ж подія роботи від живого процесу (PreToolUse → tool_start, tool_end,
+thinking, waiting) відновлює ЯВНЕ завдання з початковим часом старту — персонаж одразу сідає за стіл,
+таймер і рядок статистики продовжуються. Без такого сигналу tool_start без task_start, як і раніше,
+вважається неявним фоновим завданням (інструмент після Stop).
 
 Модуль потокобезпечний: усі публічні методи ActivityModel беруть self.lock.
 Час інжектується (clock), тож логіку можна тестувати без реального очікування.
@@ -78,6 +85,8 @@ MAX_SESSIONS = 64
 MAX_AGENTS = 32
 MAX_SUBAGENTS = 32
 LATE_TOLERANCE = 0.0         # подія з ts < останнього ts сесії вважається запізнілою
+RESUME_TTL = TASK_STALE      # v2.4: скільки чекати першої події завдання, перерваного перезапуском трекера
+RESUME_EVENTS = {"tool_start", "tool_end", "thinking", "waiting"}   # подія живого процесу = завдання триває
 
 ALIASES = {"CHATGPT": "GPT", "OPENAI": "GPT", "CLAUDE CODE": "CLAUDE", "CLAUDE-CODE": "CLAUDE", "BARD": "GEMINI"}
 NAME_RE = re.compile(r"^[A-Z0-9_\- ]{1,16}$")
@@ -270,6 +279,9 @@ class ActivityModel:
         self.source_stats: dict[str, dict] = {}
         self.dirty = False                # є зміни для збереження сесій на диск
         self.observer = None              # v2.2: stats.StatsStore (історія й статистика)
+        # v2.4: завдання, перервані перезапуском трекера: sid -> (agent, task_started, expires_at)
+        self.resumable: dict[str, tuple[str, float, float]] = {}
+        self.restore_dead: set[str] = set()   # сесії з sessions.json, чий процес точно завершився
         for n in ("CLAUDE", "GEMINI", "GPT"):
             self._agent(n)
 
@@ -339,6 +351,34 @@ class ActivityModel:
         with self.lock:
             st = self._stat(source)
             st["error_at"], st["error"] = self.clock(), clean_text(error, 80)
+
+    # ------------------------------------------------- v2.4: автопідхоплення --
+    def mark_resumable(self, sid, agent, started, last_seen=None) -> bool:
+        """Позначає сесію, чиє завдання почалося до перезапуску трекера (напр. незакритий рядок stats.db).
+        Повертає True, якщо сесію додано в очікувані."""
+        name = normalize_name(agent)
+        if not name or not isinstance(sid, str) or not SESSION_RE.match(sid):
+            return False
+        with self.lock:
+            now = self.clock()
+            if sid in self.sessions or sid in self.restore_dead:
+                return False
+            try:
+                started = min(float(started), now)
+                last = min(float(last_seen), now) if last_seen is not None else now
+            except (TypeError, ValueError):
+                return False
+            if now - last > RESUME_TTL:
+                return False          # остання ознака життя надто давня — не підхоплюємо
+            self.resumable[sid] = (name, started, now + RESUME_TTL)
+            return True
+
+    def _expire_resumable(self, now: float) -> None:
+        for sid, (agent, _, until) in list(self.resumable.items()):
+            if now > until:
+                self.resumable.pop(sid, None)
+                self._rec("orphan_close", sid)
+                self._note(f"{agent}: сесія {sid[:12]} не продовжилась після перезапуску трекера")
 
     def set_available(self, agent: str, source: str, hold: float, available: bool = True) -> None:
         """Реєструє імпульсне джерело агента (напр. files для CLAUDE)."""
@@ -443,7 +483,19 @@ class ActivityModel:
                         raise EventError("забагато сесій")
                 s = self.sessions[sid] = Session(sid, agent, source, now)
                 self._note(f"{agent}: нова сесія {sid[:12]} ({SOURCES[source][2]})")
+                pend = self.resumable.pop(sid, None)
+            else:
+                pend = None
             was_busy, was_task = s.busy, s.task_active and not s.implicit
+            if pend is not None:
+                if pend[0] == agent and etype in RESUME_EVENTS and source != "browser":
+                    # v2.4: завдання почалося до перезапуску трекера, живий процес працює далі:
+                    # явне завдання з початковим стартом (_track продовжить незакритий рядок статистики)
+                    s.task_active, s.task_started, s.implicit = True, pend[1], False
+                    s.detail = "продовжує завдання"
+                    self._note(f"{agent}: сесію {sid[:12]} підхоплено посеред завдання (після перезапуску)")
+                else:
+                    self._rec("orphan_close", sid)   # нове завдання / нова сесія — старий рядок закриваємо
             restart, tool_added, end_status = False, False, "completed"
             if pid and (s.pid != pid):
                 s.pid, s.pid_ctime = pid, (float(pid_ctime) if pid_ctime is not None else None)
@@ -594,6 +646,8 @@ class ActivityModel:
 
     def _gc(self, now: float, force: bool = False) -> None:
         """Перевіряє життєздатність сесій. Викликається під lock."""
+        if self.resumable:
+            self._expire_resumable(now)
         for sid, s in list(self.sessions.items()):
             dead_reason = None
             alive = None
@@ -672,7 +726,13 @@ class ActivityModel:
                     if (not isinstance(sid, str) or not SESSION_RE.match(sid) or not agent
                             or source not in PERSIST_SOURCES or not isinstance(pid, int) or sid in self.sessions):
                         continue
-                    if self.pid_alive is None or self.pid_alive(pid, d.get("pid_ctime")) is not True:
+                    alive = self.pid_alive(pid, d.get("pid_ctime")) if self.pid_alive is not None else None
+                    if alive is not True:
+                        if alive is False:
+                            self.restore_dead.add(sid)
+                        elif d.get("task_active") and d.get("task_started") is not None:
+                            # v2.4: живучість невідома — чекаємо першої події завдання від процесу
+                            self.resumable[sid] = (agent, min(float(d["task_started"]), now), now + RESUME_TTL)
                         continue
                     a = self._agent(agent)
                     if a is None:

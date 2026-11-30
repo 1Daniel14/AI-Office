@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8">
-<title>AI OFFICE v2.3</title>
+<title>AI OFFICE v2.4</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
   html, body { margin: 0; height: 100%; background: #120e1a; overflow: hidden; user-select: none;
@@ -108,6 +108,14 @@
   .sm-foot { display: flex; align-items: center; gap: 4px; margin-top: 4px; }
   #statsNote { flex: 1; font-size: 10px; color: #7a5a3a; }
   #statsNote.err { color: #9a2a1a; font-weight: bold; }
+
+  /* ---- v2.4: події, репліки, звук ---- */
+  .onote { font-size: 10px; color: #7a5a3a; min-height: 12px; margin-top: 3px; line-height: 1.25; }
+  .onote.err { color: #9a2a1a; }
+  .volrow { display: flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 11px; }
+  .volrow input[type=range] { flex: 1; min-width: 0; accent-color: #e07a3a; height: 14px; cursor: pointer; }
+  .volrow input[type=range]:disabled { opacity: .5; cursor: default; }
+  #sndVolV { width: 34px; text-align: right; font-weight: bold; }
 </style>
 </head>
 <body>
@@ -116,7 +124,7 @@
 <button id="mini" class="btn hidden" title="Відкрити панель (H)">🤖</button>
 <div id="panel">
   <div class="ph">
-    <span class="title">⚙ AI OFFICE <small>v2.3</small></span>
+    <span class="title">⚙ AI OFFICE <small>v2.4</small></span>
     <span id="conn" class="off" title="Стан локального трекера">● офлайн</span>
     <span id="winbtns">
       <button class="btn" id="wMin" title="Згорнути вікно">_</button>
@@ -135,6 +143,11 @@
     <div class="seg statsrow">
       <button class="btn" id="statsBtn" title="Час роботи, завдання й інструменти агентів: сьогодні / тиждень / весь час">📊 Статистика</button>
     </div>
+    <div class="seg statsrow">
+      <button class="btn" id="eventBtn" title="Запустити випадкову подію: піца, вимкнення світла, злива з грозою, кава-брейк або натхнення">🎲 Подія</button>
+      <button class="btn" id="dlgBtn" title="Перечитати dialogues.json (власні репліки) без перезапуску">↻ Репліки</button>
+    </div>
+    <div class="onote" id="officeNote"></div>
 
     <div class="sec">Інтеграції</div>
     <div id="integ"></div>
@@ -160,6 +173,13 @@
       <button class="btn" data-v="evening">Вечір</button>
       <button class="btn" data-v="night">Ніч</button>
     </div>
+
+    <div class="sec">Звук</div>
+    <div class="seg">
+      <button class="btn" id="sndToggle" title="Увімкнути / вимкнути всі звуки">🔊 Увімк</button>
+      <button class="btn" id="sndAmb" title="Фоновий ембієнт: тихе клацання клавіш і шум дощу">🌧 Ембієнт: так</button>
+    </div>
+    <div class="volrow" title="Гучність"><span>🔈</span><input type="range" id="sndVol" min="0" max="100" step="5" value="60"><span id="sndVolV">60%</span></div>
 
     <div class="hint">«Авто» — стан визначає трекер: точно — через hooks Claude Code / Gemini CLI та розширення браузера; приблизно (резерв) — за файлами ~/.claude і Enter/кліком у вікнах. Рядок «ШІ:» — фактичний стан і таймер завдання.
       «Час доби: Авто» — за годинником ПК. Клавіша <b>H</b> ховає панель.</div>
@@ -187,6 +207,7 @@
   </div>
 </div>
 
+<script src="sound.js"></script>
 <script src="game.js"></script>
 </body>
 </html>

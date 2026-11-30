@@ -1,6 +1,6 @@
 'use strict';
 /* ==========================================================================
-   AI OFFICE v2.3 — піксельний симулятор офісу з ШІ-агентами
+   AI OFFICE v2.4 — піксельний симулятор офісу з ШІ-агентами
    Ядро сцени — 480x300 піксельних одиниць (офіс + вулиця). Світ динамічно
    розширюється під вікно (бокове крило-архів, парковка, продовження вулиці,
    трава з квітами), масштаб — цілий, без згладжування, без чорних полів.
@@ -8,9 +8,11 @@
      -> динамічні об'єкти з y-сортуванням і контактними тінями
      -> світловий прохід (lightmap multiply + screen-сяйво, промені, пилинки)
      -> віньєтка -> чіткий текст (таблички, хмаринки) в екранній роздільності.
+   v2.4: репліки з dialogues.json (кнопка «↻ Репліки»), випадкові події в офісі
+   (піца, вимкнення світла, гроза, кава-брейк / натхнення), звук — sound.js (Web Audio).
    ========================================================================== */
 
-const VERSION = '2.3';
+const VERSION = '2.4';
 const W = 480, H = 300, T = 8, GW = W / T, GH = Math.ceil(H / T);
 const API_BASE = location.protocol.startsWith('http') ? '' : 'http://127.0.0.1:8765';
 const FONT = '"Lucida Console", Consolas, "Courier New", monospace';
@@ -86,6 +88,10 @@ let settings;
 try { settings = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('ai-office') || '{}')); }
 catch { settings = Object.assign({}, DEFAULTS); }
 const save = () => { try { localStorage.setItem('ai-office', JSON.stringify(settings)); } catch { /* ignore */ } };
+// v2.4: звуковий рушій (sound.js); без нього — тиха заглушка, симулятор працює як раніше
+const SILENT = { settings: { enabled: false, volume: 0, ambient: false }, ready: false, rainOn: false,
+  play: () => false, tick: () => 0, unlock: () => false, setEnabled: () => false, setVolume: () => 0, setAmbient: () => false };
+const Sound = (window.AIOfficeSound && window.AIOfficeSound.createSound()) || SILENT;
 
 // ---------- планування офісу ----------
 const KITCHEN_X = 352, DOOR_X0 = 224, DOOR_X1 = 256, BLD_R = 482; // BLD_R — зовнішня права стіна будівлі
@@ -249,7 +255,7 @@ const ACTIVITIES = [
   { w: 3, spots: 'cooler', t: [4, 6], says: () => ['Буль-буль...', 'Охолоджую процесор', 'Водичка — топ!', 'Гідратація!'] },
   { w: 3, spots: 'donut', t: [4, 7], donut: true, says: () => ['Ммм, пончик!', 'Лише один шматочок...', 'Глазур — це життя', 'Цукор = енергія!'] },
   { w: 1.5, spots: 'fridge', t: [3, 5], says: () => ['Що тут у нас?', 'Хтось знову взяв мій йогурт!', 'Холодок...'] },
-  { w: 2, spots: 'coffee', t: [4, 6], says: () => ['Кава заряджає!', 'Подвійне еспресо', 'Без кави не компілюю', 'Мікрохвильовка знову 12:00'] },
+  { w: 2, spots: 'coffee', t: [4, 6], says: r => linesFor('coffee', r) },
   { w: 2, spots: 'couch', t: [6, 10], says: () => ['Перезавантажуюсь...', 'Zzz...', 'Режим енергозбереження'] },
   { w: 2, spots: 'window', t: [4, 7], says: () => windowLines() },
   { w: 1.5, spots: 'plant', t: [3, 5], says: () => ['Привіт, фікусе!', 'Ти теж на сонячних?', 'Фотосинтез — круто'] },
@@ -262,14 +268,114 @@ const ACTIVITIES = [
 ];
 function windowLines() {
   if (AMB && AMB.night > 0.6) return ['Зірки — як пікселі...', 'Нічний деплой?', 'Місяць у 4K'];
-  if (settings.weather === 'rain') return ['Дощ... мої контакти!', 'Хмарні обчислення буквально'];
-  if (settings.weather === 'snow') return ['Сніжинки — як фрактали!', 'Охолодження безкоштовно'];
+  if (weatherNow() === 'rain') return ['Дощ... мої контакти!', 'Хмарні обчислення буквально'];
+  if (weatherNow() === 'snow') return ['Сніжинки — як фрактали!', 'Охолодження безкоштовно'];
   if (settings.season === 'autumn') return ['Листя як пікселі...', 'Осінній апдейт'];
   return ['Гарна погода...', 'Мрію про хмарні сервери', 'Сонце — 100% аптайм'];
 }
+// ---------- v2.4: репліки з dialogues.json (із вбудованим фолбеком) ----------
+// Категорія -> { default: [...], CLAUDE/GEMINI/GPT/<ІМ'Я>: [...], custom: [...] }; chat — списки діалогів.
+const DLG_CATS = ['working', 'thinking', 'tool_use', 'idle', 'coffee', 'error', 'done', 'chat', 'pizza', 'blackout', 'storm', 'eureka'];
+const DLG_MAX_LEN = 80, DLG_MAX_LIST = 200, DLG_MAX_CHAT = 6;
+const BUILTIN_DIALOGUES = {
+  working: { default: START_WORK },
+  thinking: { default: ['Хм-м...', 'Дайте подумати...', 'Цікаве питання...', 'Зважую варіанти...'] },
+  tool_use: { default: ['Запускаю команду...', 'Читаю файли...', 'Правлю код...', 'Ганяю тести...'] },
+  idle: { default: WANDER_LINES },
+  coffee: { default: ['Кава заряджає!', 'Подвійне еспресо', 'Без кави не компілюю', 'Мікрохвильовка знову 12:00'] },
+  error: { default: ['Ой-ой!', 'Щось пішло не так...', 'Хто це зламав?!', 'Помилка! Без паніки...'] },
+  done: { default: STOP_WORK },
+  chat: { default: DIALOGS },
+  pizza: { default: ['Піца! 🍕', 'Ммм, з сиром!', 'Мені шматочок з краю!', 'Оце обід!'] },
+  blackout: { default: ['Ой! Світло згасло!', 'Хто вимкнув рубильник?', 'Добре, що монітори світять...'] },
+  storm: { default: ['Ого, яка злива!', 'Гримить...', 'Затишно, коли дощ за вікном.'] },
+  eureka: { default: ['Еврика!', 'Я зрозумів!', 'Ідея!'] },
+};
+let DLG = BUILTIN_DIALOGUES;
+const dlgState = { source: 'builtin', count: 0, error: '' };
+function cleanLine(v) {
+  if (typeof v !== 'string') return null;
+  const t = v.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  return t ? t.slice(0, DLG_MAX_LEN) : null;
+}
+/** Чиста функція: вміст dialogues.json -> {ok, data, count, error}. Невідомі категорії й ключі «_…» ігноруються. */
+function parseDialogues(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { ok: false, data: null, count: 0, error: 'очікується JSON-об\'єкт' };
+  const data = {};
+  let count = 0;
+  for (const cat of DLG_CATS) {
+    const src = obj[cat];
+    if (!src || typeof src !== 'object' || Array.isArray(src)) continue;
+    const out = {};
+    for (const [k, list] of Object.entries(src)) {
+      if (k.startsWith('_') || !Array.isArray(list)) continue;
+      const key = k === 'default' || k === 'custom' ? k : k.trim().toUpperCase();
+      if (!key) continue;
+      const items = [];
+      for (const it of list.slice(0, DLG_MAX_LIST)) {
+        if (cat === 'chat') {
+          if (!Array.isArray(it)) continue;
+          const lines = it.slice(0, DLG_MAX_CHAT).map(cleanLine).filter(Boolean);
+          if (lines.length >= 2) items.push(lines);
+        } else {
+          const l = cleanLine(it);
+          if (l) items.push(l);
+        }
+      }
+      if (items.length) { out[key] = items; count += items.length; }
+    }
+    if (Object.keys(out).length) data[cat] = out;
+  }
+  if (!count) return { ok: false, data: null, count: 0, error: 'немає жодної репліки' };
+  return { ok: true, data, count, error: '' };
+}
+/** Файл доповнює вбудовані репліки: ключі з файлу замінюють однойменні, решта — вбудовані. */
+function mergeDialogues(data) {
+  const m = {};
+  for (const cat of DLG_CATS) m[cat] = Object.assign({}, BUILTIN_DIALOGUES[cat], (data && data[cat]) || {});
+  return m;
+}
+function applyDialogues(obj, err = '') {
+  const p = obj ? parseDialogues(obj) : { ok: false, error: err || 'немає даних' };
+  if (p.ok) Object.assign(dlgState, { source: 'file', count: p.count, error: '' });
+  else Object.assign(dlgState, { source: 'builtin', count: 0, error: p.error });
+  DLG = p.ok ? mergeDialogues(p.data) : BUILTIN_DIALOGUES;
+  return Object.assign({}, dlgState);
+}
+async function loadDialogues() {
+  try {
+    const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 2500);
+    const res = await fetch(API_BASE + '/dialogues.json', { cache: 'no-store', signal: ctl.signal });
+    clearTimeout(to);
+    if (!res.ok) throw new Error(res.status === 404 ? 'файл не знайдено' : 'HTTP ' + res.status);
+    let obj;
+    try { obj = JSON.parse((await res.text()).replace(/^﻿/, '')); }
+    catch { throw new Error('помилка JSON у dialogues.json'); }
+    return applyDialogues(obj);
+  } catch (e) {
+    return applyDialogues(null, (e && e.name === 'AbortError') ? 'немає зв\'язку з трекером' : (e && e.message) || String(e));
+  }
+}
+/** Репліки категорії для персонажа: загальні + власні (власні — з подвійною вагою). */
+function linesFor(cat, r) {
+  const c = DLG[cat] || BUILTIN_DIALOGUES[cat] || {};
+  const own = r ? (c[r.key] || (r.custom ? c.custom : null)) : null;
+  const def = c.default || [];
+  if (own && own.length) return def.length ? def.concat(own, own) : own;
+  return def;
+}
+function line(cat, r) { const l = linesFor(cat, r); return l.length ? pick(l) : '...'; }
+/** Діалог між агентами: інколи — «фірмовий» діалог одного з учасників. */
+function chatFor(a, b) {
+  const c = DLG.chat || {};
+  const own = [a, b].flatMap(r => c[r.key] || (r.custom && c.custom) || []);
+  const def = c.default && c.default.length ? c.default : DIALOGS;
+  return pick(own.length && Math.random() < 0.4 ? own : def);
+}
+
 function streetLines() {
-  if (settings.weather === 'rain') return ['Брр, дощ!', 'Трохи свіжого повітря', 'Я водостійкий? Ні!'];
-  if (settings.weather === 'snow') return ['Трохи свіжого повітря', 'Сніжок!', 'Холодно — процесору добре'];
+  if (weatherNow() === 'rain') return ['Брр, дощ!', 'Трохи свіжого повітря', 'Я водостійкий? Ні!'];
+  if (weatherNow() === 'snow') return ['Трохи свіжого повітря', 'Сніжок!', 'Холодно — процесору добре'];
   return ['Трохи свіжого повітря', 'Ах, офлайн!', 'Дихаю... ну, майже'];
 }
 
@@ -298,6 +404,23 @@ class Robot {
     this.blinkT = rand(1, 4); this.chatCooldown = rand(2, 8); this.seed = Math.random() * 1000;
     // v2.3: зовнішність (за ім'ям), реакція на клік (лише візуальна), час безперервного відпочинку, чашка
     this.look = lookFor(this.key, this.color); this.react = null; this.idleT = 0; this.cup = null; this.sip = false;
+    // v2.4: попередній стан ШІ (для реплік «думаю» / «інструменти» / «помилка») і пауза між ними
+    this.aiPrev = undefined; this.mutterT = rand(4, 8);
+  }
+  /** v2.4: коротка репліка на зміну реального стану ШІ (лише візуально, без впливу на завдання). */
+  aiMutter(dt) {
+    this.mutterT -= dt;
+    const st = this.ai ? this.ai.state : null, prev = this.aiPrev;
+    if (st === prev) return null;
+    this.aiPrev = st;
+    if (prev === undefined || this.busy || this.hidden) return null;
+    let cat = null;
+    if (st === 'ERROR') cat = 'error';
+    else if ((st === 'THINKING' || st === 'TOOL_USE') && (this.atDesk || this.goingDesk) && this.mutterT <= 0 && Math.random() < 0.5)
+      cat = st === 'THINKING' ? 'thinking' : 'tool_use';
+    if (!cat) return null;
+    this.say(line(cat, this), 2.6); this.mutterT = rand(10, 18);
+    return cat;
   }
   get manual() { return settings.modes[this.name] || 'auto'; }
   set manual(v) { settings.modes[this.name] = v; save(); }
@@ -333,6 +456,7 @@ class Robot {
     this.chatCooldown -= dt;
     if (this.react && (this.react.t += dt) >= this.react.dur) this.react = null;
     this.idleT = this.mode() === 'WORKING' ? 0 : this.idleT + dt;
+    this.aiMutter(dt);
     if (this.busy) return; // рухом керує сценка «звільнення»
     if (this.mode() === 'WORKING') {
       if (this.atDesk) {
@@ -345,14 +469,14 @@ class Robot {
       }
       if (this.moveStep(dt)) {
         this.goingDesk = false; this.atDesk = true; this.pose = 'sit'; this.dir = 'up'; this.statusT = rand(3, 6);
-        if (Math.random() < 0.6) this.say(pick(START_WORK), 2.2);
+        if (Math.random() < 0.6) this.say(line('working', this), 2.2);
       }
     } else {
       if (this.atDesk || this.goingDesk) {
         const was = this.atDesk;
         this.atDesk = this.goingDesk = false; this.pose = 'stand'; this.path = []; this.moving = false;
         // v2.3: потягнутися біля столу після роботи
-        if (was) { this.say(pick(STOP_WORK), 2.4); this.tasks = [{ type: 'wait', t: 1.8, pose: 'stretch', dir: 'down' }]; }
+        if (was) { this.say(line('done', this), 2.4); this.tasks = [{ type: 'wait', t: 1.8, pose: 'stretch', dir: 'down' }]; }
       }
       this.runTasks(dt);
       if (!this.tasks.length) planIdle(this);
@@ -372,6 +496,7 @@ class Robot {
         if (tk.dir) this.dir = tk.dir;
         if (tk.donut) biteDonut(this);
         this.cup = tk.cup || null;
+        if (tk.event) eventTaskStarted(this, tk);   // v2.4: піца / свіжа кава
       }
       if ((tk.t -= dt) <= 0) {
         if (tk.spot && tk.spot.occ === this) tk.spot.occ = null;
@@ -391,7 +516,7 @@ function biteDonut(r) {
 }
 
 const canChat = o => !o.busy && !o.hidden && o.mode() === 'IDLE' && !o.atDesk && !o.goingDesk &&
-  o.chatCooldown <= 0 && !o.tasks.some(t => t.chat);
+  o.chatCooldown <= 0 && !o.tasks.some(t => t.chat || t.event || t.pizzaSpot);   // v2.4: подію не перериваємо
 
 function startChat(a, b) {
   let p = null;
@@ -401,7 +526,7 @@ function startChat(a, b) {
   }
   if (!p) return false;
   b.clearTasks();
-  const chat = { a, b, lines: pick(DIALOGS), i: -1, t: 0.4, wait: 0, done: false, arrived: new Set() };
+  const chat = { a, b, lines: chatFor(a, b), i: -1, t: 0.4, wait: 0, done: false, arrived: new Set() };
   a.tasks = [{ type: 'go', x: p.x - 10, y: p.y, dir: 'right' }, { type: 'chat', chat }, { type: 'wait', t: rand(0.5, 1.5) }];
   b.tasks = [{ type: 'go', x: p.x + 10, y: p.y, dir: 'left' }, { type: 'chat', chat }, { type: 'wait', t: rand(0.5, 1.5) }];
   chats.push(chat);
@@ -435,6 +560,7 @@ function planNap(r) {
     { type: 'wait', t: 1.6, pose: 'stretch', dir: 'down', say: pick(WAKE_LINES) }];
 }
 function planIdle(r) {
+  if (joinPizza(r)) return;   // v2.4: на столі піца — підійти перекусити
   if (r.idleT > NAP_AFTER && Math.random() < 0.35) { const nap = planNap(r); if (nap) { r.tasks = nap; return; } }
   const partners = robots.filter(o => o !== r && canChat(o));
   if (canChat(r) && partners.length && Math.random() < 0.3 && startChat(r, pick(partners))) return;
@@ -450,16 +576,16 @@ function planIdle(r) {
 function planActivity(r, a) {
   if (a.wander) {
     const p = randomFloorPoint();
-    return [{ type: 'go', x: p.x, y: p.y }, { type: 'wait', t: rand(1, 3), say: Math.random() < 0.3 ? pick(WANDER_LINES) : null }];
+    return [{ type: 'go', x: p.x, y: p.y }, { type: 'wait', t: rand(1, 3), say: Math.random() < 0.3 ? line('idle', r) : null }];
   }
   if (a.street) {
     const x = rand(20, 460), y = rand(228, 244);
-    return [{ type: 'go', x, y, dir: 'down' }, { type: 'wait', t: rand(...a.t), say: pick(a.says()), dir: 'down' }];
+    return [{ type: 'go', x, y, dir: 'down' }, { type: 'wait', t: rand(...a.t), say: pick(a.says(r)), dir: 'down' }];
   }
   const opts = SPOTS[a.spots].filter(s => !s.occ);
   if (!opts.length) return null;
   const s = pick(opts); s.occ = r;
-  const main = { type: 'wait', t: rand(...a.t), say: pick(a.says()), pose: s.pose, dir: s.face || s.dir, spot: s, donut: a.donut, cup: s.cup };
+  const main = { type: 'wait', t: rand(...a.t), say: pick(a.says(r)), pose: s.pose, dir: s.face || s.dir, spot: s, donut: a.donut, cup: s.cup };
   if (s.brew) return [{ type: 'go', x: s.x, y: s.y, dir: s.dir }, { type: 'wait', t: 1.4, dir: s.dir }, main];
   return [{ type: 'go', x: s.x, y: s.y, dir: s.dir }, main];
 }
@@ -690,7 +816,7 @@ function raidCountdown(r) {
 let particles = [];
 const isOutdoor = (x, y) => y >= 213 || y < 0 || x >= BLD_R;
 function updateParticles(dt) {
-  const w = settings.weather, s = settings.season;
+  const w = weatherNow(), s = settings.season;
   const area = (VX1 - VX0) * (VY1 - VY0) / (W * H);
   const spawn = (rate, mk) => {
     for (let n = Math.floor(rate * dt + Math.random()); n > 0; n--) {
@@ -698,7 +824,7 @@ function updateParticles(dt) {
       if (isOutdoor(x, y)) particles.push(mk(x, y));
     }
   };
-  if (w === 'rain') spawn(700 * area, (x, y) => { const d = rand(18, 46); return { k: 'rain', x: x - d * 0.15, y: y - d, vx: 40, vy: 260, gy: y }; });
+  if (w === 'rain') spawn(700 * area * (stormOn() ? 1.9 : 1), (x, y) => { const d = rand(18, 46); return { k: 'rain', x: x - d * 0.15, y: y - d, vx: 40, vy: 260, gy: y }; });
   if (w === 'snow' || (s === 'winter' && w === 'clear')) {
     spawn((w === 'snow' ? 42 : 8) * area, (x, y) => ({ k: 'snow', x, y: y - 34, vx: rand(-6, 6), vy: rand(10, 22), gy: y, ph: rand(0, 6), life: 0, big: Math.random() < 0.35 }));
   }
@@ -762,8 +888,9 @@ function computeAmbient() {
   out = mixRGB(out, [255, 186, 132], golden * 0.5 * day + golden * 0.2);
   let inn = mixRGB([168, 150, 172], [255, 255, 255], day);
   inn = mixRGB(inn, [255, 214, 170], golden * 0.3);
-  const w = settings.weather;
+  const w = weatherNow();
   if (w === 'rain') { out = out.map((v, i) => v * [0.72, 0.77, 0.86][i]); inn = inn.map((v, i) => v * [0.88, 0.9, 0.96][i]); }
+  if (stormOn()) { out = out.map(v => v * 0.84); inn = inn.map(v => v * 0.94); }   // v2.4: злива — темніше
   else if (w === 'snow') { out = out.map((v, i) => v * [0.9, 0.93, 0.99][i]); }
   return { h, day, night, golden, out, inn, lamps: night > 0.3 || w !== 'clear' };
 }
@@ -1163,7 +1290,7 @@ let lights = [];
 const OUT = '#1d1626';
 
 function skyColors() {
-  const s = settings.season, w = settings.weather;
+  const s = settings.season, w = weatherNow();
   let c0, c1;
   if (w === 'rain') [c0, c1] = ['#5f6e80', '#7a8898'];
   else if (w === 'snow') [c0, c1] = ['#9aa6b8', '#c2ccd8'];
@@ -1180,7 +1307,7 @@ function drawWindow(win, idx) {
   const [c0, c1] = skyColors();
   R(x, y, w, h, c1); R(x, y, w, Math.floor(h * 0.45), c0);
   for (let i = 0; i < w; i += 2) R(x + i, y + Math.floor(h * 0.45), 1, 1, c0);
-  const s = settings.season, wt = settings.weather, nt = AMB.night;
+  const s = settings.season, wt = weatherNow(), nt = AMB.night;
   if (wt === 'clear') {
     if (nt > 0.5) { // зорі й місяць
       for (let i = 0; i < 9; i++) {
@@ -1210,6 +1337,7 @@ function drawWindow(win, idx) {
     for (let i = 0; i < 16; i++) {
       const px = x + ((hash(i * 3.1) * w + time * 30) % w), py = y + ((hash(i * 7.7) * h + time * 140) % h);
       Rc(px, py, 1, 3, '#c8d8f0', box);
+      if (stormOn()) Rc((px + w / 2) % w + x, (py + h / 3) % h + y, 1, 3, '#b8c8e4', box);   // v2.4: злива
     }
   } else if (wt === 'snow' || s === 'winter') {
     for (let i = 0; i < (wt === 'snow' ? 14 : 5); i++) {
@@ -1283,7 +1411,7 @@ function drawDesk(d) {
   // папери
   R(x + 10, y + 2, 9, 6, '#f4f0e6'); R(x + 11, y + 3, 6, 1, '#9aa6b0'); R(x + 11, y + 5, 5, 1, '#9aa6b0'); R(x + 12, y + 1, 7, 1, '#e4e0d6');
   // настільна лампа
-  const lampLit = AMB.night > 0.4 || (settings.weather === 'rain' && on);
+  const lampLit = AMB.night > 0.4 || (weatherNow() === 'rain' && on) || (!!o && !o.hidden && blackoutK() > 0.3);   // v2.4: у темряві — настільні лампи
   R(x + 2, y + 6, 6, 2, '#2a5a4a'); line(x + 4, y + 6, x + 6, y - 3, '#2a5a4a'); line(x + 6, y - 3, x + 9, y - 5, '#2a5a4a');
   R(x + 7, y - 7, 6, 3, '#3a8a6a'); R(x + 7, y - 7, 6, 1, '#5aaa8a'); R(x + 8, y - 4, 4, 1, lampLit ? '#fff0a0' : '#2a5a4a');
   if (lampLit) lights.push({ x: x + 10, y: y + 2, r: 22, c: '#ffd890', a: 0.6, glow: 0.25 });
@@ -1365,6 +1493,11 @@ function drawCounter() {
   R(381, 42, 5, 4, '#ffffff'); R(381, 42, 5, 1, '#6a3a1a'); R(386, 43, 1, 2, '#ffffff');
   lights.push({ x: 389, y: 34, r: 6, c: '#ff4040', a: 0.25 });
   steam(383, 41, 3, 1);
+  if (officeEv.aroma > 0) { // v2.4: свіжа кава — густа ароматна пара над кавомашиною
+    const k = Math.min(1, officeEv.aroma / 2);
+    steam(381, 30, 4, k); steam(386, 27, 3, 0.8 * k); steam(384, 33, 2, 0.6 * k);
+    lights.push({ x: 384, y: 38, r: 12, c: '#ffcf90', a: 0.25 * k, glow: 0.15 * k });
+  }
   // мікрохвильовка
   R(393, 33, 16, 12, OUT); R(394, 34, 14, 10, '#e8e8ec'); R(394, 34, 14, 1, '#ffffff');
   R(395, 36, 8, 6, '#2a2a34'); R(396, 37, 3, 2, '#4a4a58');
@@ -1404,6 +1537,7 @@ function drawTable() {
   } else { R(408, 133, 1, 1, '#b8783a'); R(412, 134, 1, 1, '#ff8fc8'); }
   R(423, 130, 5, 6, '#ffffff'); R(428, 131, 1, 3, '#ffffff'); R(423, 130, 5, 1, '#6a3a1a');
   steam(425, 129, 2, 0.8);
+  if (officeEv.box) drawPizzaBox(393, 130, officeEv.pizza);
 }
 function drawCouch() {
   shadowE(412, 205, 36, 3, 0.3);
@@ -1957,10 +2091,12 @@ function lightingPass() {
   lctx.fillStyle = rgbStr(A.out); lctx.fillRect(0, 0, WW, WH);
   lctx.setTransform(1, 0, 0, 1, OFFX, OFFY);
   const wl = Math.min(VX0, 0);
-  lctx.fillStyle = rgbStr(A.inn); lctx.fillRect(wl, 0, BLD_R - wl, 220);
+  const bk = blackoutK();   // v2.4: вимкнення світла — інтер'єр темніє, стельові світильники гаснуть
+  lctx.fillStyle = rgbStr(bk > 0 ? mixRGB(A.inn, [40, 32, 62], bk * (0.55 + 0.32 * A.night)) : A.inn);
+  lctx.fillRect(wl, 0, BLD_R - wl, 220);
   lctx.globalCompositeOperation = 'lighter';
-  if (A.night > 0.15) { // стельові світильники
-    const k = A.night;
+  if (A.night > 0.15 && bk < 1) { // стельові світильники
+    const k = A.night * (1 - bk);
     const pools = DESKS.map(d => ({ x: d.x + 28, y: d.y + 8, r: 58, c: '#ffe2b8', a: 0.38 * k }));
     pools.push({ x: 410, y: 100, r: 70, c: '#ffe8c8', a: 0.36 * k }, { x: 412, y: 186, r: 52, c: '#ffc890', a: 0.4 * k }, { x: 320, y: 150, r: 50, c: '#ffe2b8', a: 0.25 * k });
     for (let x = -60; x > wl - 60; x -= 110) pools.push({ x, y: 120, r: 70, c: '#ffd8a0', a: 0.3 * k });
@@ -1978,10 +2114,14 @@ function lightingPass() {
   const gk = 0.45 + 0.55 * A.night;
   for (const l of lights) if (l.glow) radial(ctx, { x: l.x, y: l.y, r: l.r * 0.8, c: l.c }, l.glow * gk);
   radial(ctx, { x: 240, y: 20, r: 64, c: '#ff8a30' }, 0.16 + 0.3 * A.night); // неонова вивіска
+  if (officeEv.flash > 0) { // v2.4: м'який спалах блискавки
+    ctx.globalAlpha = Math.min(1, officeEv.flash) * 0.32; ctx.fillStyle = '#dfe8ff';
+    ctx.fillRect(VX0 - 2, VY0 - 2, VX1 - VX0 + 4, VY1 - VY0 + 4);
+  }
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
 }
 function drawSunRays() {
-  const k = AMB.day * (settings.weather === 'clear' ? 1 : settings.weather === 'snow' ? 0.3 : 0);
+  const wn = weatherNow(), k = AMB.day * (wn === 'clear' ? 1 : wn === 'snow' ? 0.3 : 0) * (1 - blackoutK() * 0.5);
   if (k < 0.05) return;
   const lean = clamp((AMB.h - 13) * -5, -26, 26) + 18, L = 80;
   const warm = AMB.golden > 0.3 ? '255,205,140' : '255,240,190';
@@ -2160,35 +2300,8 @@ function updateReactions(dt) {
   if (cat.pet && (cat.pet.t += dt) >= cat.pet.dur) cat.pet = null;
 }
 
-// М'яке піксельне «няв» через Web Audio API (без аудіофайлів): трикутник + тихий квадрат
-// для «чіптюн»-тембру, низькочастотний фільтр формує голосну «м-я-у».
-let audioCtx = null;
-function meow() {
-  const AC = window.AudioContext || window.webkitAudioContext;
-  if (!AC) return false;
-  try {
-    audioCtx = audioCtx || new AC();
-    if (audioCtx.state === 'suspended' && audioCtx.resume) audioCtx.resume();
-    const t = audioCtx.currentTime + 0.01, end = t + 0.55, pitch = rand(0.92, 1.12);
-    const flt = audioCtx.createBiquadFilter(), gain = audioCtx.createGain();
-    flt.type = 'lowpass'; flt.Q.value = 3;
-    flt.frequency.setValueAtTime(700, t); flt.frequency.linearRampToValueAtTime(2300, t + 0.14);
-    flt.frequency.exponentialRampToValueAtTime(650, end);
-    gain.gain.setValueAtTime(0.0001, t); gain.gain.exponentialRampToValueAtTime(0.16, t + 0.05);
-    gain.gain.setValueAtTime(0.16, t + 0.28); gain.gain.exponentialRampToValueAtTime(0.0001, end);
-    flt.connect(gain); gain.connect(audioCtx.destination);
-    for (const [type, vol, det] of [['triangle', 1, 0], ['square', 0.18, 6]]) {
-      const o = audioCtx.createOscillator(), og = audioCtx.createGain();
-      o.type = type; o.detune.value = det; og.gain.value = vol;
-      o.frequency.setValueAtTime(480 * pitch, t);
-      o.frequency.linearRampToValueAtTime(820 * pitch, t + 0.13);
-      o.frequency.exponentialRampToValueAtTime(560 * pitch, t + 0.34);
-      o.frequency.exponentialRampToValueAtTime(400 * pitch, end);
-      o.connect(og); og.connect(flt); o.start(t); o.stop(end + 0.02);
-    }
-    return true;
-  } catch { return false; }
-}
+// М'яке піксельне «няв» (Web Audio, без аудіофайлів) — v2.4: синтез перенесено в sound.js.
+function meow() { return Sound.play('meow', { gesture: true }); }
 
 /** Екранні координати (CSS px) → координати світу. */
 function toWorld(clientX, clientY) {
@@ -2280,6 +2393,177 @@ function drawSleepZ(r) {
 }
 
 // ==========================================================================
+//   v2.4: ВИПАДКОВІ ПОДІЇ В ОФІСІ — піца, вимкнення світла, злива з грозою, кава-брейк, натхнення
+// ==========================================================================
+// Події суто ігрові: залучають лише вільних персонажів (IDLE, не за столом, не в сценці «Звільнити»),
+// не чіпають реальний стан ШІ (r.ai), трекінг і статистику. Робота за столом завжди має пріоритет.
+const EVENT_KINDS = ['pizza', 'blackout', 'storm', 'coffee', 'eureka'];
+const EVENT_NAMES = { pizza: '🍕 Кур\'єр із піцою', blackout: '💡 Вимкнення світла', storm: '⛈ Злива з грозою',
+  coffee: '☕ Кава-брейк', eureka: '💡 Натхнення' };
+const EVENT_GAP = [240, 600];             // с між автоматичними подіями
+const PIZZA_SLICES = 8;
+const PIZZA_SPOTS = [{ x: 384, y: 146, dir: 'right' }, { x: 441, y: 146, dir: 'left' },
+  { x: 404, y: 158, dir: 'up' }, { x: 420, y: 158, dir: 'up' }];
+const officeEv = { cur: null, next: rand(150, 330), flash: 0, flashT: 0, aroma: 0, courier: null, box: false, pizza: 0, seq: 0 };
+const isFreeBot = r => !r.busy && !r.hidden && r.mode() === 'IDLE' && !r.atDesk && !r.goingDesk;
+const eventOn = kind => !!officeEv.cur && officeEv.cur.kind === kind;
+const stormOn = () => eventOn('storm') && officeEv.cur.t < officeEv.cur.dur;
+/** Погода для рендеру: під час зливи — дощ (налаштування користувача не змінюються). */
+function weatherNow() { return stormOn() ? 'rain' : settings.weather; }
+/** 0..1 — наскільки «вимкнене» верхнє світло (плавне згасання/повернення, мерехтіння на старті). */
+function blackoutK() {
+  const e = officeEv.cur;
+  if (!e || e.kind !== 'blackout') return 0;
+  if (e.t < 0.9) return hash(Math.floor(e.t * 14) + e.seed) > 0.45 ? Math.min(1, e.t / 0.9) : 0.15;
+  return clamp(Math.min(1, (e.dur - e.t) / 1.6), 0, 1);
+}
+
+/** Запустити подію (kind або випадкову). Повертає подію або null (уже триває подія / сценка ТЦК / немає кому). */
+function startEvent(kind) {
+  if (officeEv.cur || raid || !EVENT_KINDS.includes(kind)) return null;
+  const e = { kind, t: 0, dur: 30, seed: Math.random() * 100, id: ++officeEv.seq, ate: new Set(), bot: null };
+  const visible = robots.filter(r => !r.hidden && !r.busy);
+  const freeBots = robots.filter(isFreeBot);
+  if (kind === 'pizza') {
+    e.dur = 55;
+    officeEv.box = false; officeEv.pizza = 0;
+    officeEv.courier = { x: VX0 - 14, y: 240, dir: 'right', walkT: 0, moving: false, box: true, t: 0, phase: 'in', bubble: null,
+      path: [{ x: 240, y: 240 }].concat(findPath(240, 240, 412, 160) || [{ x: 412, y: 160 }]) };
+  } else if (kind === 'blackout') {
+    e.dur = rand(20, 30);
+    visible.forEach((r, i) => { if (i < 3 || Math.random() < 0.5) r.say(line('blackout', r), 2.8); });
+    if (cat.state !== 'purr') catSay('Мяу?!', 1.8);
+  } else if (kind === 'storm') {
+    e.dur = rand(35, 55);
+    officeEv.flashT = rand(1.5, 4);
+    const r = pick(freeBots.length ? freeBots : visible);
+    if (r) r.say(line('storm', r), 2.8);
+  } else if (kind === 'coffee') {
+    const spot = SPOTS.coffee[0];
+    const r = spot.occ && robots.includes(spot.occ) && isFreeBot(spot.occ) ? spot.occ : pick(freeBots.filter(o => !spot.occ || o === spot.occ));
+    if (!r) return null;
+    r.clearTasks(); spot.occ = r;
+    r.tasks = [{ type: 'go', x: spot.x, y: spot.y, dir: spot.dir },
+      { type: 'wait', t: 2.6, dir: spot.dir, event: 'brew', say: 'Заварю свіжої...' },
+      { type: 'wait', t: rand(4, 6), say: line('coffee', r), pose: 'drink', dir: 'down', cup: 'mug', spot }];
+    e.dur = 25; e.bot = r;
+  } else if (kind === 'eureka') {
+    const r = pick(freeBots.length ? freeBots : visible);
+    if (!r) return null;
+    r.react = { kind: freeBots.includes(r) ? 'jump' : 'emote', emote: 'bulb', t: 0, dur: 3.2 };
+    r.say(line('eureka', r), 2.8);
+    e.dur = 4; e.bot = r;
+  }
+  officeEv.cur = e;
+  Sound.play('notify');
+  return e;
+}
+/** Випадкова подія: пробує види у випадковому порядку, доки одна не почнеться. */
+function triggerRandomEvent() {
+  const kinds = EVENT_KINDS.slice().sort(() => Math.random() - 0.5);
+  for (const k of kinds) { const e = startEvent(k); if (e) return e; }
+  return null;
+}
+/** Покликати вільних персонажів до піци (відразу після доставки або коли персонаж звільнився). */
+function joinPizza(r) {
+  const e = officeEv.cur;
+  if (!e || e.kind !== 'pizza' || !officeEv.box || officeEv.pizza <= 0 || e.ate.has(r) || !isFreeBot(r)) return false;
+  const taken = new Set(robots.flatMap(o => o.tasks.filter(t => t.pizzaSpot).map(t => t.pizzaSpot)));
+  const spot = PIZZA_SPOTS.find(sp => !taken.has(sp));
+  if (!spot) return false;
+  e.ate.add(r);
+  r.clearTasks();
+  r.tasks = [{ type: 'go', x: spot.x, y: spot.y, dir: spot.dir, pizzaSpot: spot },
+    { type: 'wait', t: rand(5, 8), dir: spot.dir, event: 'pizza', say: line('pizza', r), pizzaSpot: spot },
+    { type: 'wait', t: rand(0.5, 1.5) }];
+  return true;
+}
+/** Початок «подієвого» кроку завдання (Robot.runTasks): шматочок піци / заварювання кави. */
+function eventTaskStarted(r, tk) {
+  if (tk.event === 'pizza') {
+    if (officeEv.pizza > 0) officeEv.pizza--;
+    r.react = { kind: 'emote', emote: pick(['heart', 'smile']), t: 0, dur: 2.2 };
+  } else if (tk.event === 'brew') {
+    officeEv.aroma = 9;
+    Sound.play('coffee');
+  }
+}
+function updateCourier(c, dt) {
+  c.t += dt;
+  if (c.bubble && (c.bubble.t -= dt) <= 0) c.bubble = null;
+  if (c.phase === 'in') {
+    if (followPath(c, 46, dt)) { c.phase = 'drop'; c.t = 0; c.dir = 'up'; }
+  } else if (c.phase === 'drop') {
+    if (c.box && c.t > 0.6) {
+      c.box = false; officeEv.box = true; officeEv.pizza = PIZZA_SLICES;
+      c.bubble = { text: 'Піца для офісу! 🍕', t: 2.6 };
+      Sound.play('notify');
+      for (const r of robots) joinPizza(r);
+    }
+    if (c.t > 1.8) {
+      c.phase = 'out'; c.t = 0;
+      c.path = (findPath(c.x, c.y, 240, 240) || [{ x: 240, y: 240 }]).concat([{ x: VX1 + 16, y: 240 }]);
+    }
+  } else if (c.phase === 'out' && followPath(c, 50, dt)) {
+    officeEv.courier = null;
+  }
+}
+function updateEvents(dt) {
+  officeEv.flash = Math.max(0, officeEv.flash - dt * 3.2);
+  if (officeEv.aroma > 0) officeEv.aroma = Math.max(0, officeEv.aroma - dt);
+  const e = officeEv.cur;
+  if (!e) {
+    if (!raid && (officeEv.next -= dt) <= 0) { triggerRandomEvent(); officeEv.next = rand(...EVENT_GAP); }
+    return;
+  }
+  e.t += dt;
+  if (officeEv.courier) updateCourier(officeEv.courier, dt);
+  if (e.kind === 'storm' && e.t < e.dur - 3 && (officeEv.flashT -= dt) <= 0) {
+    officeEv.flash = 1; officeEv.flashT = rand(7, 15);       // рідкісний м'який спалах + далекий грім
+    Sound.play('thunder');
+  }
+  if (e.kind === 'blackout' && e.t >= e.dur - 1.6 && !e.back) {
+    e.back = true;
+    const r = pick(robots.filter(o => !o.hidden && !o.busy));
+    if (r) r.say(pick(['О, світло є!', 'Ура, світло!', 'Нарешті!']), 2.4);
+  }
+  const done = e.t >= e.dur && !officeEv.courier &&
+    !(e.kind === 'pizza' && robots.some(r => r.tasks.some(t => t.pizzaSpot)) && e.t < e.dur + 15);
+  if (done) {
+    if (e.kind === 'pizza') { officeEv.box = false; officeEv.pizza = 0; }
+    officeEv.cur = null;
+    officeEv.next = rand(...EVENT_GAP);
+  }
+}
+/** Коробка піци на столі відпочинку (slices — скільки шматочків лишилось). */
+function drawPizzaBox(x, y, slices) {
+  R(x - 1, y - 1, 12, 10, OUT); R(x, y, 10, 8, '#d8b078'); R(x, y, 10, 1, '#f0d098'); R(x, y + 7, 10, 1, '#b08850');
+  R(x + 1, y + 1, 8, 6, '#c89a5a');
+  const px = [[2, 1], [3, 1], [4, 1], [5, 1], [1, 2], [2, 2], [3, 2], [4, 2], [5, 2], [6, 2],
+    [1, 3], [2, 3], [3, 3], [4, 3], [5, 3], [6, 3], [1, 4], [2, 4], [3, 4], [4, 4], [5, 4], [6, 4], [2, 5], [3, 5], [4, 5], [5, 5]];
+  const left = Math.ceil(px.length * clamp(slices, 0, PIZZA_SLICES) / PIZZA_SLICES);
+  px.slice(0, left).forEach(([dx, dy], i) => R(x + 1 + dx, y + dy, 1, 1, i % 7 === 3 ? '#c8402a' : (dy === 1 || dx === 1 || dx === 6) ? '#d89040' : '#f4c84a'));
+  if (slices > 0) steam(x + 5, y, 2, 0.7);
+}
+/** Кур'єр піцерії: червона кепка й сорочка, коробка в руках. */
+function drawCourier(c) {
+  const fr = Math.floor((c.walkT || 0) * 8) % 4, walking = c.moving, bob = walking && fr % 2 ? -1 : 0;
+  const fx = Math.round(c.x), fy = Math.round(c.y), x0 = fx - 6, y0 = fy - 19 + bob;
+  const SH = '#d8443a', SHD = '#a82a24', SK = '#f0c8a0';
+  shadowE(fx, fy, 6, 1, 0.3);
+  let l1 = 3, l2 = 3; if (walking) { if (fr === 1) l1 = 2; if (fr === 3) l2 = 2; }
+  drawParts(x0, y0, [[3, 16, 2, l1, '#3a3050'], [7, 16, 2, l2, '#3a3050'], [1, 9, 10, 7, SH], [2, 2, 8, 7, SK], [1, 0, 10, 3, SH]]);
+  R(x0 + 1, y0 + 12, 10, 1, '#ffe06a'); R(x0 + 1, y0 + 2, 10, 1, SHD);
+  if (c.dir === 'down') { R(x0 + 4, y0 + 5, 1, 1, '#222'); R(x0 + 7, y0 + 5, 1, 1, '#222'); R(x0 + 5, y0 + 7, 2, 1, '#c86a5a'); R(x0 + 2, y0 + 3, 8, 1, SHD); }
+  else if (c.dir === 'up') R(x0 + 2, y0 + 3, 8, 4, '#5a3a20');
+  else { const L = c.dir === 'left'; R(x0 + (L ? 3 : 8), y0 + 5, 1, 1, '#222'); R(x0 + (L ? 7 : 2), y0 + 3, 3, 4, '#5a3a20'); R(x0 + (L ? -1 : 10), y0 + 2, 3, 1, SHD); }
+  if (c.box) {
+    const bx = x0 + (c.dir === 'left' ? -4 : c.dir === 'right' ? 6 : 1), by = y0 + 9;
+    R(bx - 1, by - 1, 12, 6, OUT); R(bx, by, 10, 4, '#d8b078'); R(bx, by, 10, 1, '#f0d098'); R(bx + 3, by + 1, 4, 2, SH);
+  }
+}
+
+// ==========================================================================
 //   ГОЛОВНИЙ ЦИКЛ
 // ==========================================================================
 function update(dt) {
@@ -2290,7 +2574,13 @@ function update(dt) {
   updateRaid(dt);
   updateCat(dt);
   updateReactions(dt);
+  updateEvents(dt);
   updateParticles(dt);
+  // v2.4: ембієнт — клавіші персонажів, що друкують за столом, і шум дощу / зливи
+  Sound.tick(dt, {
+    typing: robots.filter(r => r.atDesk && !r.busy && !r.hidden && (animOf(r) === 'type' || animOf(r) === 'tool')).length,
+    rain: weatherNow() === 'rain' ? (stormOn() ? 2 : 1) : 0,
+  });
 }
 function render() {
   AMB = computeAmbient();
@@ -2303,7 +2593,7 @@ function render() {
   drawClock();
   drawWingLeds();
   if (settings.season === 'winter') drawGarland();
-  if (settings.weather === 'rain') drawPuddles();
+  if (weatherNow() === 'rain') drawPuddles();
   lights.push({ x: 240, y: 20, r: 60, c: '#ff9a3c', a: 0.5 });
 
   const items = [];
@@ -2315,6 +2605,7 @@ function render() {
   for (const x of TREES_ALL) if (x > VX0 - 20 && x < VX1 + 20) items.push({ y: 244, f: () => drawTree(x) });
   items.push({ y: 236, f: drawSeasonProp });
   items.push({ y: cat.y, f: drawCat });
+  if (officeEv.courier) items.push({ y: officeEv.courier.y, f: () => drawCourier(officeEv.courier) });
   for (const r of robots) if (!r.hidden) items.push({ y: r.y, f: () => drawRobot(r) });
   if (raid) {
     items.push({ y: raid.van.y + 34, f: () => drawVan(raid.van) });
@@ -2344,6 +2635,8 @@ function drawOverlays() {
     if (v.say && v.x < VX1) drawBubble(clamp(v.x + 40, VX0 + 30, VX1 - 30), v.y - 6, v.say);
   }
   if (cat.bubble) drawBubble(cat.x, cat.y - 11, cat.bubble.text, { fill: '#fff4e0', stroke: '#8a4a1a', color: '#6a3a10' });
+  const cr = officeEv.courier;
+  if (cr && cr.bubble) drawBubble(cr.x, cr.y - 23, cr.bubble.text, { fill: '#fff4e0', stroke: '#a82a24' });
   drawCatHeart();
   const vis = robots.filter(r => !r.hidden).sort((a, b) => a.y - b.y);
   for (const r of vis) {
@@ -2412,11 +2705,16 @@ function applyStatus(j, nowS = Date.now() / 1000) {
   backend.online = true; backend.lost = false; backend.everOnline = true;
   backend.data = j; backend.fails = 0; backend.lastOk = nowS;
   backend.offset = typeof j.server_time === 'number' ? nowS - j.server_time : 0;
+  let finished = 0;
   for (const r of robots) {
     const a = j.agents && j.agents[r.key];
+    // v2.4: завдання щойно завершилось (не помилкою) — дзвіночок
+    if (r.ai && r.ai.working && a && !a.working && a.state !== 'ERROR') finished++;
     r.ai = a || null;
     r.autoActive = !!(a && a.working);
   }
+  if (finished) Sound.play('chime');
+  return finished;
 }
 function connectionFailed(nowS = Date.now() / 1000) {
   backend.fails++;
@@ -2599,6 +2897,43 @@ for (const b of document.querySelectorAll('#season .btn')) b.onclick = () => { s
 for (const b of document.querySelectorAll('#weather .btn')) b.onclick = () => { settings.weather = b.dataset.v; particles = []; save(); refreshPanel(); };
 for (const b of document.querySelectorAll('#tod .btn')) b.onclick = () => { settings.tod = b.dataset.v; save(); refreshPanel(); };
 
+// ---------- v2.4: події, репліки, звук ----------
+let noteT = 0;
+function officeNote(text, err = false) {
+  const el = $('#officeNote');
+  el.textContent = text; el.className = 'onote' + (err ? ' err' : '');
+  clearTimeout(noteT); noteT = setTimeout(() => { el.textContent = ''; }, 6000);
+}
+function dlgNoteText(st) {
+  return st.source === 'file' ? `Репліки: ${st.count} з dialogues.json` : `Вбудовані репліки (${st.error || 'файл недоступний'})`;
+}
+$('#eventBtn').onclick = () => {
+  const e = triggerRandomEvent();
+  if (e) officeNote('Подія: ' + EVENT_NAMES[e.kind]);
+  else officeNote(raid ? 'Під час сценки «Звільнити» подій немає' : 'Зачекайте — подія ще триває', true);
+};
+$('#dlgBtn').onclick = async () => {
+  officeNote('Оновлюю репліки…');
+  const st = await loadDialogues();
+  officeNote(dlgNoteText(st), st.source !== 'file');
+};
+function refreshSound() {
+  const st = Sound.settings, tg = $('#sndToggle'), amb = $('#sndAmb'), vol = $('#sndVol');
+  tg.textContent = st.enabled ? '🔊 Увімк' : '🔇 Без звуку'; tg.classList.toggle('on', st.enabled);
+  amb.textContent = st.ambient ? '🌧 Ембієнт: так' : '🌧 Ембієнт: ні'; amb.classList.toggle('on', st.ambient);
+  amb.disabled = vol.disabled = !st.enabled;
+  if (String(vol.value) !== String(Math.round(st.volume * 100))) vol.value = Math.round(st.volume * 100);
+  $('#sndVolV').textContent = Math.round(st.volume * 100) + '%';
+}
+$('#sndToggle').onclick = () => { Sound.unlock(); Sound.setEnabled(!Sound.settings.enabled); refreshSound(); };
+$('#sndAmb').onclick = () => { Sound.setAmbient(!Sound.settings.ambient); refreshSound(); };
+$('#sndVol').oninput = e => { Sound.setVolume(Number(e.target.value) / 100); refreshSound(); };
+$('#sndVol').onchange = () => Sound.play('ui', { gesture: true });
+// AudioContext — лише після жесту користувача (правила автозапуску браузерів)
+window.addEventListener('pointerdown', () => Sound.unlock(), true);
+window.addEventListener('keydown', () => Sound.unlock(), true);
+panel.addEventListener('click', e => { if (e.target && e.target.closest && e.target.closest('.btn')) Sound.play('ui', { gesture: true }); });
+
 const EXTRA_COLORS = ['#e05a8a', '#d8b030', '#30b8c8', '#9a7ad8', '#d85a3a', '#8a9aa8'];
 function nextColor() { return EXTRA_COLORS[(settings.custom.length) % EXTRA_COLORS.length]; }
 $('#newColor').value = nextColor();
@@ -2780,5 +3115,7 @@ for (const c of settings.custom.slice(0, MAX_AGENTS - PRESETS.length)) spawnRobo
 buildAgentRows();
 setCollapsed(!!settings.collapsed);
 setInterval(refreshPanel, 300);
+refreshSound();
+loadDialogues().then(st => { if (st.source !== 'file') console.info('AI OFFICE: ' + dlgNoteText(st)); });
 poll();
 requestAnimationFrame(frame);
