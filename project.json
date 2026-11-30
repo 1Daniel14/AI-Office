@@ -1,0 +1,61 @@
+{
+  "file": "index.html?wallpaper=1",
+  "type": "web",
+  "title": "AI Office — живий піксельний офіс ШІ",
+  "description": "UA: Затишний піксель-арт офіс, де роботи-персонажі показують реальну роботу ваших ШІ (Claude Code, Gemini CLI, ChatGPT / Gemini / Claude у браузері). Потрібен фоновий трекер: start.bat --headless (або AI-Office.exe --headless). Усе працює лише на 127.0.0.1, без тексту розмов.\n\nEN: A cozy pixel-art office where robot characters mirror the real activity of your AIs (Claude Code, Gemini CLI, ChatGPT / Gemini / Claude in the browser). Requires the background tracker: start.bat --headless (or AI-Office.exe --headless). Runs on 127.0.0.1 only, no conversation text is read.",
+  "tags": ["Pixel art", "Relaxing", "Technology"],
+  "contentrating": "Everyone",
+  "visibility": "private",
+  "general": {
+    "supportsaudioprocessing": false,
+    "properties": {
+      "season": {
+        "order": 0,
+        "text": "Сезон / Season",
+        "type": "combo",
+        "value": "summer",
+        "options": [
+          { "label": "☀ Літо / Summer", "value": "summer" },
+          { "label": "🍂 Осінь / Autumn", "value": "autumn" },
+          { "label": "❄ Зима / Winter", "value": "winter" }
+        ]
+      },
+      "weather": {
+        "order": 1,
+        "text": "Погода / Weather",
+        "type": "combo",
+        "value": "clear",
+        "options": [
+          { "label": "Ясно / Clear", "value": "clear" },
+          { "label": "Сніг / Snow", "value": "snow" },
+          { "label": "Дощ / Rain", "value": "rain" }
+        ]
+      },
+      "tod": {
+        "order": 2,
+        "text": "Час доби / Time of day",
+        "type": "combo",
+        "value": "auto",
+        "options": [
+          { "label": "Авто (годинник ПК) / Auto", "value": "auto" },
+          { "label": "Ранок / Morning", "value": "morning" },
+          { "label": "День / Day", "value": "day" },
+          { "label": "Вечір / Evening", "value": "evening" },
+          { "label": "Ніч / Night", "value": "night" }
+        ]
+      },
+      "voenkomat": {
+        "order": 3,
+        "text": "Будівля «Воєнкомат» / Neighbor building",
+        "type": "bool",
+        "value": true
+      },
+      "sound": {
+        "order": 4,
+        "text": "Звуки офісу / Office sounds",
+        "type": "bool",
+        "value": false
+      }
+    }
+  }
+}

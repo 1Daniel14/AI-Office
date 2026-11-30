@@ -22,7 +22,8 @@ AI OFFICE — локальний трекер активності ШІ-аген
       POST /api/event             — подія сесії (потрібен токен, див. api_token)
       POST /api/activity          — {"agent": "GEMINI", "hold": 20, "detail": "..."}
       GET  /api/activity?agent=X  — те саме для простих клієнтів
-      POST /api/pair              — видає токен розширенню браузера
+      POST /api/pair              — видає токен розширенню браузера (v3.0: лише нашому — див. pair_check)
+      POST /api/pair/reset        — v3.0: скинути прив'язані розширення (лише сам симулятор / локальні програми)
       POST /api/heartbeat, /api/bye — життєвий цикл вікна симулятора
       POST /api/reset             — v2.7: «Скинути завислу сесію» агента (лише сам симулятор / локальні програми)
       GET  /                      — сам симулятор (index.html, game.js, sound.js, editor.js, progression.js)
@@ -58,7 +59,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-__version__ = "2.7"
+__version__ = "3.0"
 IS_WIN = sys.platform == "win32"
 
 try:
@@ -423,6 +424,30 @@ class IntegrationMonitor:
                 entry[field] = value
                 self.dirty = True
 
+    def pin_extension(self, origin: str | None, marker: str | None) -> tuple[bool, str]:
+        """v3.0: перевірка й прив'язка розширення для /api/pair (див. pair_check)."""
+        with self.lock:
+            entry = self.state.setdefault("browser", {})
+            pinned = entry.get("origins")
+            if not isinstance(pinned, list):
+                pinned = []
+            ok, why, pin = pair_check(origin, marker, pinned)
+            if ok and pin:
+                entry["origins"] = pinned + [origin]
+                self.dirty = True
+        if pin:
+            self.save()
+        return ok, why
+
+    def unpin_extensions(self) -> None:
+        """v3.0: забути прив'язані розширення (перевстановлення / інший браузер)."""
+        with self.lock:
+            entry = self.state.setdefault("browser", {})
+            entry.pop("origins", None)
+            entry.pop("paired_at", None)
+            self.dirty = True
+        self.save()
+
     def scan(self, force: bool = False) -> None:
         now = time.time()
         if not force and now - self.scanned < SETTINGS_SCAN:
@@ -754,6 +779,32 @@ class Tracker:
 # ---------------------------------------------------------------- HTTP -------
 ALLOW_ANY_HOST = False   # True вимикає перевірку Host (захист від DNS rebinding) — не рекомендовано
 
+# v3.0: пейринг лише нашого розширення. Origin розширення ставить сам браузер (підробити його інше розширення
+# не може), тож: 1) суворий формат Origin (Chrome/Edge — 32 літери a–p, Firefox — UUID інсталяції);
+# 2) заголовок-маркер X-AI-Office-Extension = gecko id з manifest.json; 3) прив'язка «довіра з першого разу»:
+# перше розширення кожного браузерного рушія запам'ятовується в integrations.json, інші — 403, доки
+# користувач не скине прив'язку (кнопка в симуляторі / POST /api/pair/reset) або не введе токен вручну.
+EXTENSION_ID = "ai-office-tracker@local"
+EXTENSION_HEADER = "X-AI-Office-Extension"
+EXT_ORIGIN_RE = re.compile(
+    r"^(chrome-extension)://[a-p]{32}$|^(moz-extension)://[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def pair_check(origin: str | None, marker: str | None, pinned: list) -> tuple[bool, str, bool]:
+    """Чи можна видати токен розширенню з цим Origin. Повертає (дозволено, причина, треба_прив'язати)."""
+    m = EXT_ORIGIN_RE.match(origin or "")
+    if not m:
+        return False, "невідомий формат Origin розширення", False
+    if (marker or "").strip() != EXTENSION_ID:
+        return False, "це не розширення AI Office", False
+    if origin in pinned:
+        return True, "", False
+    scheme = m.group(1) or m.group(2)
+    if any(str(o).startswith(scheme + "://") for o in pinned):
+        return False, ("до AI Office уже прив'язане інше розширення цього браузера — скиньте прив'язку в "
+                       "симуляторі (⚙️ Світ і Звук → Інтеграції) або введіть токен вручну"), False
+    return True, "", True
+
 
 def make_handler(tracker: Tracker, port: int = DEFAULT_PORT):
     own_hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
@@ -810,7 +861,8 @@ def make_handler(tracker: Tracker, port: int = DEFAULT_PORT):
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Vary", "Origin")
                 self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-                self.send_header("Access-Control-Allow-Headers", "Content-Type, X-AI-Office-Token, Authorization")
+                self.send_header("Access-Control-Allow-Headers",
+                                 f"Content-Type, X-AI-Office-Token, Authorization, {EXTENSION_HEADER}")
 
         def _json(self, code: int, obj) -> None:
             body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -835,6 +887,7 @@ def make_handler(tracker: Tracker, port: int = DEFAULT_PORT):
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("X-Content-Type-Options", "nosniff")
+            self._cors()   # v3.0: шпалери Wallpaper Engine (file://, Origin: null) теж читають репліки
             self.end_headers()
             self.wfile.write(body)
 
@@ -938,11 +991,22 @@ def make_handler(tracker: Tracker, port: int = DEFAULT_PORT):
                 except act.EventError as exc:
                     return self._json(400, {"ok": False, "error": str(exc)})
                 return self._json(200, res)
+            if url.path == "/api/pair/reset":
+                self._drain()
+                if kind not in ("self", "local"):
+                    return self._deny(403, "скидання прив'язки доступне лише з вікна симулятора")
+                tracker.integrations.unpin_extensions()
+                return self._json(200, {"ok": True})
             if url.path == "/api/pair":
                 self._drain()
                 if kind not in ("extension", "local"):
                     return self._deny(403, "пейринг доступний лише браузерному розширенню")
                 if kind == "extension":
+                    # local (без Origin) — програми цього ПК, що й так можуть прочитати файл api_token
+                    ok, why = tracker.integrations.pin_extension(self.headers.get("Origin"),
+                                                                 self.headers.get(EXTENSION_HEADER))
+                    if not ok:
+                        return self._deny(403, why)
                     tracker.integrations.mark("browser", "paired_at", time.time())
                 return self._json(200, {"ok": True, "app": APP_ID, "token": tracker.token.value,
                                         "version": __version__})

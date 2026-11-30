@@ -22,7 +22,7 @@ function stub(name = 'stub') {
   });
 }
 
-function loadGame() {
+function loadGame(opts = {}) {   // v3.0: opts.location / opts.fetch — режим шпалер, heartbeat
   const timers = [];
   const store = {};
   const el = () => {
@@ -36,7 +36,7 @@ function loadGame() {
   const sandbox = {
     console, Math, Date, JSON, Promise, Set, Map, Array, Object, String, Number, Boolean, Symbol, Error, isFinite, parseInt,
     innerWidth: 1280, innerHeight: 720, devicePixelRatio: 1,
-    location: { protocol: 'file:' },
+    location: opts.location || { protocol: 'file:' },
     navigator: { sendBeacon() {} },
     localStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); } },
     document: {
@@ -55,7 +55,7 @@ function loadGame() {
     clearTimeout() {},
     setInterval: () => 0,
     clearInterval() {},
-    fetch: () => Promise.reject(new Error('offline')),
+    fetch: opts.fetch || (() => Promise.reject(new Error('offline'))),
     AbortController: class { constructor() { this.signal = {}; } abort() {} },
   };
   sandbox.window = sandbox;

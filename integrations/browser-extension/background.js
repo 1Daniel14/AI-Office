@@ -66,7 +66,7 @@ async function discover() {
 }
 
 async function pair(url) {
-  const res = await fetch(url + '/api/pair', { method: 'POST' });
+  const res = await fetch(url + '/api/pair', { method: 'POST', headers: { 'X-AI-Office-Extension': 'ai-office-tracker@local' } });   // v3.0: маркер нашого розширення
   if (!res.ok) throw new Error('pair HTTP ' + res.status);
   const j = await res.json();
   if (!j.token) throw new Error('немає токена');

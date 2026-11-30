@@ -1,4 +1,4 @@
-# AI Office — правила проєкту
+# AI Office — правила проєкту (v3.0)
 
 Локальний піксель-арт симулятор офісу, де роботи-персонажі відображають реальну активність ШІ
 (Claude, Gemini, GPT…). Мова інтерфейсу, коментарів і документації — **українська**.
@@ -34,6 +34,13 @@
   `openMail()`, Kanban — `todo` / `todoAdd()` / `todoToggle()` / `normalizeTodo()` (`ai-office-todo`), клік по меблях —
   `itemAt()` / `useItem()`, `editClearSelection()`, `applyStylePreset()`, камера — `camFollow()` / `camKeys`,
   `mvp` / `updateMVP()`, втома — `updateFatigue()`, `snapshotOffice()`, `resetSession()` (`POST /api/reset`).
+  v3.0: режим шпалер — `WP_URL` (`?wallpaper=1`, не зберігається) / `settings.wallpaper` (перемикач `#wpToggle`) /
+  `wpEngine.active` (`window.wallpaperPropertyListener`: `applyUserProperties` / `applyGeneralProperties` / `setPaused`),
+  `wallpaperOn()` / `applyWallpaper()` / `setWallpaperMode()`; FPS — `perf`, `frameInterval()` (30 FPS у шпалерах і без
+  фокусу; у звичайному активному вікні — без обмеження); трекер — `API_BASE` (`let`), `pollDelay()`, `discoverApi()`
+  (8765–8775); шпалери з `?wallpaper=1` не надсилають heartbeat; `#pairReset` → `POST /api/pair/reset`.
+- `project.json` (v3.0) — опис шпалер Wallpaper Engine (тип `web`, `index.html?wallpaper=1`, властивості сезон / погода /
+  час доби / Воєнкомат / звук). До EXE не потрапляє.
 - `editor.js` (v2.5–2.7) — модель планування без DOM (`AIOfficeLayout`): каталог `TYPES` (49 предметів, `CATEGORIES`, `lvl`), `defaultLayout()` (= офіс v2.4),
   `buildGrid()`/`reachMap()`/`validate()`/`canPlace()` — кожна зміна меблів мусить лишати досяжними крісла, каву,
   диван, двері, вихід і (v2.6) прохід до лаунжу; збереження в `localStorage` (`ai-office-layout`). Завантажується перед `game.js`.
@@ -64,7 +71,11 @@
 - Не зчитувати й не зберігати приватні дані: тексти промптів/відповідей, вміст інструментів, cookies, токени сайтів.
   Лише технічні метадані (тип події, id сесії, назва інструмента).
 - Сервер — тільки `127.0.0.1`; endpoint-и, що змінюють стан, захищені (токен / перевірка Origin і Host).
-- Зберігати сумісність API: `/api/status` (поле `working`), `/api/health`, `/api/activity`, `/api/heartbeat`, `/api/bye`, `/api/stats`, `/api/reset` (v2.7).
+- Пейринг (v3.0): `/api/pair` дає токен лише розширенню з Origin суворого формату + заголовком
+  `X-AI-Office-Extension: ai-office-tracker@local` + прив'язкою «довіра з першого разу» на рушій (`pair_check()`,
+  `IntegrationMonitor.pin_extension()`, `integrations.json` → `browser.origins`); скидання — `/api/pair/reset` (self / local).
+  Не послаблювати.
+- Зберігати сумісність API: `/api/status` (поле `working`), `/api/health`, `/api/activity`, `/api/heartbeat`, `/api/bye`, `/api/stats`, `/api/reset` (v2.7), `/api/pair/reset` (v3.0).
 - Не змінювати без окремого запиту: зовнішність персонажів (з v2.3 — у стилі Stardew Valley), планування офісу, меблі, кота, діалоги, анімації,
   погоду, події (v2.4), звуки, стандартне планування (`defaultLayout()`), сценку «Звільнити» (ТЦК, з v2.6 — з Воєнкоматом), рівні й пороги XP. Нові звуки — лише процедурні (Web Audio), без аудіофайлів. Без платних API нейромереж. Не погіршувати продуктивність.
 - Не переписувати `game.js` / `tracker.py` повністю без технічної необхідності — точкові зміни.
@@ -97,11 +108,13 @@ Python-тести: `tests/test_activity.py` (логіка, фіктивний г
 `tests/js/v26.test.js` — каталог, «Перемістити», лаунж, взаємодія з меблями й кота, прогресія, Воєнкомат (обидві гілки), камера, кеш;
 `tests/js/v27.test.js` — ліва кімната, скасування вибору, пресети, 15 меблів, хом'як, пошта, Kanban, вініл, камера, корона, втома;
 `tests/test_watchdog_27.py` — watchdog, перезапуск із простоюючим процесом, автопідхоплення після паузи, `/api/reset`.
-`game_harness.js` завантажує `sound.js` + `editor.js` + `progression.js` + `game.js`.
+`tests/test_pair_30.py` — посилений пейринг і скидання прив'язки; `tests/js/v30.test.js` — режим шпалер, FPS, пауза,
+властивості Wallpaper Engine, очікування / пошук трекера, без heartbeat, файли релізу, версія 3.0.
+`game_harness.js` завантажує `sound.js` + `editor.js` + `progression.js` + `game.js` (`loadGame({ location, fetch })`).
 JS-тести: `tests/js/` — hooks, інсталятор, розширення, поведінка роботів (game.js у Node VM із заглушками canvas).
 
 ## Запуск
 
-- `start.bat` — трекер + вікно симулятора; `start.bat --headless` — лише фоновий трекер.
+- `start.bat` — трекер + вікно симулятора; `start.bat --headless` — лише фоновий трекер (для Wallpaper Engine).
 - `build_exe.bat` → `dist/AI-Office.exe`.
 - `setup_integrations.bat` — підключення Claude Code / Gemini CLI / розширення.

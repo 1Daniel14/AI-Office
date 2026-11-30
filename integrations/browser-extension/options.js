@@ -73,7 +73,7 @@ $('pair').onclick = async () => {
   $('status').dataset.manual = '1';
   if (!await granted) { show(false, 'немає дозволу на доступ до 127.0.0.1 — дозвольте його в діалозі браузера'); return; }
   const tryPair = async url => {
-    const res = await fetch(url + '/api/pair', { method: 'POST' });
+    const res = await fetch(url + '/api/pair', { method: 'POST', headers: { 'X-AI-Office-Extension': 'ai-office-tracker@local' } });   // v3.0: маркер нашого розширення
     const j = await res.json();
     if (!res.ok || !j.token) throw new Error(j.error || 'HTTP ' + res.status);
     return j;

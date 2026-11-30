@@ -306,7 +306,8 @@ class TestApiRegressions(ApiBase):
         self.assertIsNotNone(j["integrations"]["gemini"]["last_event"])
         self.event(event="session_end", agent="GEMINI", session_id="g", source="gemini-hooks")
         # пейринг розширення -> «очікування першої події»
-        self.req("POST", "/api/pair", {}, {"Origin": "chrome-extension://abc"})
+        self.req("POST", "/api/pair", {}, {"Origin": "chrome-extension://" + "a" * 32,
+                                         "X-AI-Office-Extension": "ai-office-tracker@local"})
         _, j = self.req("GET", "/api/status")
         self.assertEqual(j["integrations"]["browser"]["state"], "configured")
 
@@ -318,7 +319,8 @@ class TestApiRegressions(ApiBase):
         self.assertEqual(j["agents"]["CLAUDE"]["state"], act.ERROR)
 
     def test_state_files_written(self):
-        self.req("POST", "/api/pair", {}, {"Origin": "chrome-extension://abc"})
+        self.req("POST", "/api/pair", {}, {"Origin": "chrome-extension://" + "a" * 32,
+                                         "X-AI-Office-Extension": "ai-office-tracker@local"})
         self.event(event="task_start", agent="CLAUDE", session_id="persist", source="claude-hooks", pid=os.getpid())
         self.tracker.save_state()
         saved = json.loads((Path(self.tmp.name) / "sessions.json").read_text(encoding="utf-8"))

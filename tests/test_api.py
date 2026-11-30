@@ -125,7 +125,7 @@ class ApiTest(unittest.TestCase):
         self.assertIsNone(h.get("Access-Control-Allow-Origin"))
 
     def test_extension_pairing_and_cors(self):
-        ext = {"Origin": "chrome-extension://abcdefghijklmnop"}
+        ext = {"Origin": "chrome-extension://" + "abcdefghijklmnop" * 2, "X-AI-Office-Extension": "ai-office-tracker@local"}
         code, j, h = self.req("POST", "/api/pair", {}, ext)
         self.assertEqual(code, 200)
         self.assertEqual(j["token"], self.token)

@@ -1,6 +1,40 @@
+# --- Python / кеш ---
 __pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# --- збірка EXE (PyInstaller) ---
 build/
 dist/
+*.exe
+
+# --- логи ---
 *.log
 *.log.old
-.pytest_cache/
+
+# --- локальні дані трекера (зазвичай у %LOCALAPPDATA%\AI-Office, але не в Git за жодних умов) ---
+stats.db
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+api_token
+server.json
+sessions.json
+integrations.json
+
+# --- Node / тимчасові файли тестів ---
+node_modules/
+*.tmp
+.tmp*/
+
+# --- редактори / ОС / локальні налаштування Claude Code ---
+.claude/settings.local.json
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store

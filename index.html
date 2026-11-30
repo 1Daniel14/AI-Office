@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8">
-<title>AI OFFICE v2.7</title>
+<title>AI OFFICE v3.0</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
   html, body { margin: 0; height: 100%; background: #120e1a; overflow: hidden; user-select: none;
@@ -184,15 +184,22 @@
   .sm-foot { display: flex; align-items: center; gap: 4px; margin-top: 4px; }
   #statsNote { flex: 1; font-size: 11px; color: var(--muted); }
   #statsNote.err { color: #9a2a1a; font-weight: bold; }
+
+  /* ---- v3.0: режим живих шпалер ---- */
+  body.wallpaper #mini { display: none !important; }
+  #wpWait { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 5; pointer-events: none;
+    font: 12px "Lucida Console", Consolas, monospace; color: #fff3d6; background: rgba(42,22,10,.72);
+    border: 2px solid rgba(232,190,120,.55); padding: 5px 10px; white-space: nowrap; }
 </style>
 </head>
 <body>
 <canvas id="screen"></canvas>
+<div id="wpWait" class="hidden"></div>
 
 <button id="mini" class="btn hidden" title="Відкрити панель (H)">🤖</button>
 <div id="panel">
   <div class="ph">
-    <span class="title">⚙ AI OFFICE <small>v2.7</small></span>
+    <span class="title">⚙ AI OFFICE <small>v3.0</small></span>
     <span id="conn" class="off" title="Стан локального трекера">● офлайн</span>
     <span id="winbtns">
       <button class="btn" id="wMin" title="Згорнути вікно">_</button>
@@ -332,6 +339,9 @@
       <button class="btn" id="camHome" title="Камера — назад до офісу (Home)">⌂ До офісу</button>
     </div>
 
+    <div class="sec">Режим шпалер</div>
+    <div class="seg"><button class="btn" id="wpToggle" title="Живі шпалери (Wallpaper Engine): панель схована — H або подвійний клік по порожньому місцю; до 30 FPS">🖼 Режим шпалер: Вимк</button></div>
+
     <div class="sec">Звук</div>
     <div class="seg">
       <button class="btn" id="sndToggle" title="Увімкнути / вимкнути всі звуки">🔊 Увімк</button>
@@ -341,6 +351,7 @@
 
     <div class="sec">Інтеграції</div>
     <div id="integ"></div>
+    <div class="seg"><button class="btn" id="pairReset" title="Токен отримує лише прив'язане розширення AI Office. Після перевстановлення розширення або для іншого браузера — скиньте прив'язку">🔗 Скинути прив'язку розширення</button></div>
 
     <div class="seg row2"><button class="btn" id="helpBtn" title="Як працює трекінг і керування">? Підказка</button></div>
     <div class="hint hidden" id="helpBox">

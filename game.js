@@ -21,11 +21,16 @@
    Kanban-дошка зі списком задач, поштова скринька з листами…), 3 пресети стилю, камера в редакторі (ПКМ / СКМ /
    Пробіл + ЛКМ, WASD), стеження за персонажем (подвійний клік), корона MVP дня, втома після 30 хв роботи,
    «📷 Знімок офісу», «Скинути завислу сесію», багатошарові текстури й м'які контактні тіні.
+   v3.0: режим живих шпалер (Wallpaper Engine): ?wallpaper=1 або перемикач «Режим шпалер» — панель схована
+   (H / подвійний клік по порожньому), автопідключення до фонового трекера з плавним очікуванням і пошуком порту,
+   обмеження 30 FPS у режимі шпалер і коли вікно у фоні; «Скинути прив'язку розширення».
    ========================================================================== */
 
-const VERSION = '2.7';
+const VERSION = '3.0';
 const W = 480, H = 300, T = 8, GW = window.AIOfficeLayout.GW, GH = window.AIOfficeLayout.GH;
-const API_BASE = location.protocol.startsWith('http') ? '' : 'http://127.0.0.1:8765';
+let API_BASE = location.protocol.startsWith('http') ? '' : 'http://127.0.0.1:8765';   // v3.0: let — пошук порту (discoverApi)
+// v3.0: режим живих шпалер, увімкнений адресою (Wallpaper Engine: index.html?wallpaper=1) — не зберігається
+const WP_URL = /[?&]wallpaper=(1|true|on)(&|#|$)/i.test(location.search || '');
 const FONT = '"Lucida Console", Consolas, "Courier New", monospace';
 const MAX_AGENTS = 6;
 
@@ -102,7 +107,7 @@ const srnd = () => { seedV = (seedV * 16807) % 2147483647; return (seedV - 1) / 
 const spick = a => a[Math.floor(srnd() * a.length)];
 
 // ---------- налаштування ----------
-const DEFAULTS = { season: 'summer', weather: 'clear', tod: 'auto', custom: [], modes: {}, collapsed: false };
+const DEFAULTS = { season: 'summer', weather: 'clear', tod: 'auto', custom: [], modes: {}, collapsed: false, wallpaper: false };
 let settings;
 try { settings = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('ai-office') || '{}')); }
 catch { settings = Object.assign({}, DEFAULTS); }
@@ -4608,12 +4613,29 @@ function drawOverlays() {
   drawLevelToast();
 }
 let lastT = performance.now();
+// v3.0: обмеження FPS — у режимі шпалер і коли вікно у фоні (не забирати кадри в ігор); Wallpaper Engine може
+// задати ще нижчу межу (applyGeneralProperties.fps) або поставити шпалери на паузу (setPaused)
+const BG_FPS = 30;
+const perf = { focused: true, paused: false, fpsCap: 0, last: -1e9 };
+window.addEventListener('focus', () => { perf.focused = true; });
+window.addEventListener('blur', () => { perf.focused = false; });
+/** Мінімальний інтервал між кадрами, мс (0 — без обмеження, як раніше). */
+function frameInterval() {
+  let cap = Infinity;
+  if (wallpaperOn() || !perf.focused || document.hidden) cap = BG_FPS;
+  if (perf.fpsCap > 0) cap = Math.min(cap, perf.fpsCap);
+  return cap === Infinity ? 0 : 1000 / cap;
+}
 function frame(now) {
+  requestAnimationFrame(frame);
+  if (perf.paused) { lastT = now; return; }
+  const iv = frameInterval();
+  if (iv && now - perf.last < iv - 1) return;   // пропуск кадру монітора — сцена не оновлюється й не малюється
+  perf.last = now;
   const dt = Math.min(0.05, (now - lastT) / 1000);
   lastT = now;
   try { update(dt); render(); }
   catch (e) { console.error(e); }
-  requestAnimationFrame(frame);
 }
 
 // ==========================================================================
@@ -4677,16 +4699,43 @@ function connectionFailed(nowS = Date.now() / 1000) {
   }
 }
 async function poll() {
+  let ok = false;
   try {
     const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 1500);
     const res = await fetch(API_BASE + '/api/status', { cache: 'no-store', signal: ctl.signal });
     clearTimeout(to);
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    applyStatus(await res.json());
+    const j = await res.json();
+    if (!backend.everOnline && API_BASE) loadDialogues();   // v3.0: трекер стартував після сторінки (шпалери) — репліки з файлу
+    applyStatus(j);
+    ok = true;
   } catch {
     connectionFailed();
   }
-  setTimeout(poll, 1000);
+  // v3.0: сторінка не з трекера (file:// — Wallpaper Engine): трекер міг стартувати на резервному порту
+  if (!ok && API_BASE && backend.fails % 3 === 0) await discoverApi();
+  setTimeout(poll, pollDelay(ok));
+}
+/** v3.0: плавне очікування трекера в режимі шпалер — 1 с, далі рідше (до 5 с); у звичайному вікні — завжди 1 с. */
+function pollDelay(ok) {
+  if (ok || backend.online || !wallpaperOn()) return 1000;
+  return Math.min(5000, 1000 + backend.fails * 250);
+}
+const API_PORTS = Array.from({ length: 11 }, (_, i) => 8765 + i);   // як у tracker.py (PORT_FALLBACK) і розширенні
+/** v3.0: шукає запущений трекер AI Office на 127.0.0.1:8765–8775 (/api/health). Повертає адресу або null. */
+async function discoverApi() {
+  const probe = async port => {
+    const base = 'http://127.0.0.1:' + port;
+    const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 800);
+    try {
+      const res = await fetch(base + '/api/health', { cache: 'no-store', signal: ctl.signal });
+      const j = await res.json();
+      return j && j.ok && j.app === 'AI Office' ? base : null;
+    } catch { return null; } finally { clearTimeout(to); }
+  };
+  const found = (await Promise.all(API_PORTS.map(probe))).find(Boolean) || null;
+  if (found) API_BASE = found;
+  return found;
 }
 function fmtAgo(s) {
   if (s == null) return '—';
@@ -5773,6 +5822,7 @@ screenCv.addEventListener('dblclick', e => {
   if (edit.on) return;
   const p = toWorld(e.clientX, e.clientY), h = hitTest(p.x, p.y);
   if (h && h.kind === 'robot') camFollow(h.r);
+  else if (!h && !itemAt(p.x, p.y) && settings.collapsed) setCollapsed(false);   // v3.0: порожнє місце — повернути панель
 });
 window.addEventListener('keydown', e => {
   if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
@@ -5888,6 +5938,11 @@ function refreshWorldButtons() {
   if (b.textContent !== txt) b.textContent = txt;
   b.classList.toggle('on', on);
   $('#camVK').disabled = !on;
+  const w = $('#wpToggle'), wp = wallpaperOn();   // v3.0
+  const wt = wp ? '🖼 Режим шпалер: Увімк' : '🖼 Режим шпалер: Вимк';
+  if (w.textContent !== wt) w.textContent = wt;
+  w.classList.toggle('on', wp);
+  w.disabled = WP_URL;   // увімкнено адресою ?wallpaper=1 — вимикається лише разом з адресою
 }
 /** Увімкнути / вимкнути будівлю «Воєнкомат» (і фінал сценки «Звільнити» в ній). */
 function setVoenkomat(on) {
@@ -5901,9 +5956,81 @@ $('#vkToggle').onclick = () => setVoenkomat(!vkOn());
 $('#camVK').onclick = () => camShow('vk');
 $('#camHome').onclick = () => camShow('home');
 
+// ==========================================================================
+//   v3.0: РЕЖИМ ЖИВИХ ШПАЛЕР (Wallpaper Engine)
+// ==========================================================================
+// Увімкнення: адреса index.html?wallpaper=1 (project.json), перемикач у «⚙️ Світ і Звук» або сам Wallpaper Engine
+// (викликає window.wallpaperPropertyListener). Панель схована (H / подвійний клік по порожньому — повернути),
+// кнопки 🤖 немає, рендер — до 30 FPS, до трекера — автопідключення з плавним очікуванням (poll / discoverApi).
+const wpEngine = { active: false };
+function wallpaperOn() { return WP_URL || wpEngine.active || !!settings.wallpaper; }
+function applyWallpaper(on) {
+  const body = document.body;
+  if (body && body.classList) body.classList.toggle('wallpaper', !!on);
+  if (on) setCollapsed(true);
+  refreshWorldButtons();
+  return !!on;
+}
+/** Перемикач «Режим шпалер» (зберігається). Адресу ?wallpaper=1 він не скасовує. */
+function setWallpaperMode(on) {
+  settings.wallpaper = !!on; save();
+  const res = applyWallpaper(wallpaperOn());
+  if (res) wpNote('🖼 Режим шпалер: панель — клавіша H або подвійний клік по порожньому місцю', 5);
+  return res;
+}
+$('#wpToggle').onclick = () => setWallpaperMode(!settings.wallpaper);
+// Підказка поверх сцени: коротке повідомлення або «очікую трекер» (лише в режимі шпалер)
+const wpHint = { text: '', until: 0 };
+function wpNote(text, sec) { wpHint.text = text; wpHint.until = Date.now() + sec * 1000; refreshWallpaperHint(); }
+function refreshWallpaperHint() {
+  const el = $('#wpWait');
+  let text = Date.now() < wpHint.until ? wpHint.text : '';
+  if (!text && wallpaperOn() && !backend.online && backend.fails > 0) {
+    text = backend.lost ? '⏳ Зв\'язок із трекером AI Office втрачено — перепідключаюсь…'
+      : '⏳ Очікую фоновий трекер AI Office (start.bat --headless)…';
+  }
+  if (el.textContent !== text) el.textContent = text;
+  el.classList.toggle('hidden', !text);
+}
+setInterval(refreshWallpaperHint, 500);
+// API Wallpaper Engine: властивості з project.json, загальна межа FPS, пауза (гра на весь екран тощо)
+window.wallpaperPropertyListener = {
+  applyUserProperties(p) {
+    if (!wpEngine.active) { wpEngine.active = true; applyWallpaper(true); }
+    const v = k => (p && p[k] && typeof p[k] === 'object' && 'value' in p[k] ? p[k].value : undefined);
+    const season = v('season'), weather = v('weather'), tod = v('tod');
+    if (['summer', 'autumn', 'winter'].includes(season) && season !== settings.season) {
+      settings.season = season; particles = []; buildStatic();
+    }
+    if (['clear', 'snow', 'rain'].includes(weather) && weather !== settings.weather) { settings.weather = weather; particles = []; }
+    if (['auto', 'morning', 'day', 'evening', 'night'].includes(tod)) settings.tod = tod;
+    save();
+    if (typeof v('voenkomat') === 'boolean' && v('voenkomat') !== vkOn()) setVoenkomat(v('voenkomat'));
+    if (typeof v('sound') === 'boolean') { Sound.setEnabled(v('sound')); refreshSound(); }
+    refreshPanel();
+  },
+  applyGeneralProperties(p) {
+    if (!wpEngine.active) { wpEngine.active = true; applyWallpaper(true); }
+    if (p && typeof p.fps === 'number') perf.fpsCap = p.fps > 0 ? p.fps : 0;
+  },
+  setPaused(paused) { perf.paused = !!paused; },
+};
+// v3.0: «Скинути прив'язку розширення» — після перевстановлення розширення чи переходу на інший браузер
+$('#pairReset').onclick = async () => {
+  const b = $('#pairReset');
+  try {
+    const res = await fetch(API_BASE + '/api/pair/reset', { method: 'POST', cache: 'no-store' });
+    b.textContent = res.ok ? '✓ Прив\'язку скинуто — підключіть розширення знову' : '✗ Скидання — лише у вікні симулятора';
+  } catch {
+    b.textContent = '✗ Трекер недоступний';
+  }
+  setTimeout(() => { b.textContent = '🔗 Скинути прив\'язку розширення'; }, 4000);
+};
+
 // Heartbeat: трекер (AI-Office.exe) живе, доки відкрите це вікно.
 // Кожні 3 с — пінг; при закритті вікна — сигнал «bye», і процес сам вимикається.
-if (location.protocol.startsWith('http')) {
+// v3.0: шпалери (?wallpaper=1) — не «вікно» трекера: не тримають його живим і не вимикають.
+if (location.protocol.startsWith('http') && !WP_URL) {
   const beat = () => fetch(API_BASE + '/api/heartbeat', { method: 'POST', cache: 'no-store', keepalive: true }).catch(() => {});
   beat();
   setInterval(beat, 3000);
@@ -5924,6 +6051,7 @@ buildAgentRows();
 refreshLevel(); refreshWorldButtons();
 setTab(settings.tab);
 setCollapsed(!!settings.collapsed);
+applyWallpaper(wallpaperOn());   // v3.0: режим шпалер — панель схована
 if (layoutBoot.error) { editNote('Збережене планування пошкоджене — завантажено стандартне (' + layoutBoot.error + ')', true); console.warn('AI OFFICE: ' + layoutBoot.error); }
 setInterval(refreshPanel, 300);
 setTimeout(syncProgress, 2500); setInterval(syncProgress, 60000);   // v2.6: база XP з історії stats.db

@@ -235,7 +235,7 @@ test('корона MVP дня, втома після 30 хв роботи й б�
   assert.equal(g.run(`${r}.workT`), 0);
 });
 
-test('знімок, вивіска «AI OFFICE», «Скинути сесію», версія 2.7', () => {
+test('знімок, вивіска «AI OFFICE», «Скинути сесію», узгоджена версія', () => {
   const g = loadGame();
   assert.match(g.run('snapshotOffice()'), /^ai-office_.*\.png$/);
   assert.equal(g.run('drawSignText()'), 'AI OFFICE');
@@ -246,9 +246,10 @@ test('знімок, вивіска «AI OFFICE», «Скинути сесію»,
   const html = read('index.html');
   for (const id of ['snapBtn', 'todoBtn', 'todoModal', 'todoList', 'todoAdd', 'todoText', 'edCancel', 'edPresets']) assert.equal(html.split(`id="${id}"`).length, 2, id);
   assert.ok(html.includes('data-room="wing"') && html.includes('data-v="walnut"'));
-  assert.match(read('game.js'), /const VERSION = '2\.7'/);
-  assert.match(html, /AI OFFICE v2\.7/);
-  assert.match(read('tracker.py'), /__version__ = "2\.7"/);
-  assert.equal(JSON.parse(read('integrations/browser-extension/manifest.json')).version, '2.7');
-  assert.match(read('CHANGELOG.md'), /^# Історія змін AI Office\s+## 2\.7/);
+  // v3.0: версія зростає — тут перевіряється узгодженість (конкретне число — у тесті поточної версії)
+  const ver = read('game.js').match(/const VERSION = '([\d.]+)'/)[1];
+  assert.ok(html.includes('AI OFFICE v' + ver));
+  assert.ok(read('tracker.py').includes(`__version__ = "${ver}"`));
+  assert.equal(JSON.parse(read('integrations/browser-extension/manifest.json')).version, ver);
+  assert.ok(read('CHANGELOG.md').includes('## 2.7'), 'історія v2.7 збережена');
 });

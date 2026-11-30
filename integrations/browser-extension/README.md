@@ -39,6 +39,14 @@ Content script лише перевіряє наявність елементів
 > Ідентифікатор `ai-office-tracker@local` (`browser_specific_settings.gecko`) потрібен, щоб
 > `storage.local` (токен і адреса трекера) зберігався між завантаженнями.
 
+## Прив'язка до трекера (v3.0)
+
+`POST /api/pair` видає токен лише розширенню AI Office: браузер має надіслати Origin розширення
+(`chrome-extension://…` / `moz-extension://…`), а розширення — заголовок `X-AI-Office-Extension: ai-office-tracker@local`.
+Перше таке розширення кожного браузерного рушія (Chromium / Firefox) прив'язується до трекера; інше розширення того ж
+рушія отримує 403. Після перевстановлення розширення з іншої папки чи в іншому профілі натисніть у симуляторі
+**«⚙️ Світ і Звук → Інтеграції → 🔗 Скинути прив'язку розширення»** і підключіться знову (або вставте токен вручну).
+
 **Сумісність:** один і той самий `manifest.json` працює в Chrome/Edge 121+ (`background.service_worker`)
 і Firefox 121+ (`background.scripts` — Firefox не підтримує service worker у розширеннях). Скрипти
 використовують `browser.*` у Firefox і `chrome.*` у Chromium. Автоматичні e2e-тести — лише в Edge/Chrome;
