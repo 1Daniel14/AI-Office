@@ -24,6 +24,7 @@ AI OFFICE — локальний трекер активності ШІ-аген
       GET  /api/activity?agent=X  — те саме для простих клієнтів
       POST /api/pair              — видає токен розширенню браузера
       POST /api/heartbeat, /api/bye — життєвий цикл вікна симулятора
+      POST /api/reset             — v2.7: «Скинути завислу сесію» агента (лише сам симулятор / локальні програми)
       GET  /                      — сам симулятор (index.html, game.js, sound.js, editor.js, progression.js)
       GET  /dialogues.json        — v2.4: репліки персонажів (спершу файл поруч із .exe / tracker.py)
   * Захист: перевірка Host (DNS rebinding), запити з чужих сайтів (Origin /
@@ -57,7 +58,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-__version__ = "2.6"
+__version__ = "2.7"
 IS_WIN = sys.platform == "win32"
 
 try:
@@ -604,6 +605,14 @@ class Tracker:
             self.model.note_source_error(source, f"некоректна подія: {exc}")
             raise
 
+    def reset_agent(self, name) -> dict:
+        """v2.7: «Скинути завислу сесію»: закрити зайняті сесії агента за останньою реальною подією."""
+        res = self.model.reset_agent(name)
+        if self.verbose:
+            print(f"[{now_str()}] {res['agent']}: ручне скидання сесії (закрито: {res['closed']})")
+        self.save_state(force=True)
+        return res
+
     def save_state(self, force: bool = False) -> None:
         """Зберігає живі hook-сесії (для відновлення після падіння трекера), стан інтеграцій
         і контрольну точку живих завдань статистики."""
@@ -914,6 +923,21 @@ def make_handler(tracker: Tracker, port: int = DEFAULT_PORT):
                 else:
                     tracker.bye_at = time.time()
                 return self._json(200, {"ok": True})
+            if url.path == "/api/reset":
+                # v2.7: ручне скидання завислої сесії — лише вікно симулятора (Origin = сам сервер) або локальні
+                # програми без Origin; чужі сайти, розширення й null-origin (sandbox/file://) — ні
+                if kind not in ("self", "local"):
+                    self._drain()
+                    return self._deny(403, "скидання доступне лише з вікна симулятора")
+                data = self._read_json()
+                if data is None:
+                    self.close_connection = True
+                    return self._json(400, {"ok": False, "error": f"очікується JSON-об'єкт до {MAX_BODY} байт"})
+                try:
+                    res = tracker.reset_agent(data.get("agent"))
+                except act.EventError as exc:
+                    return self._json(400, {"ok": False, "error": str(exc)})
+                return self._json(200, res)
             if url.path == "/api/pair":
                 self._drain()
                 if kind not in ("extension", "local"):

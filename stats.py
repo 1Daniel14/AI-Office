@@ -20,6 +20,8 @@ AI OFFICE v2.2 — локальна історія активності аген
     відпрацьований час не губиться, а час простою трекера не накручується.
   * v2.4: рядки, чиї сесії очікують автопідхоплення (ActivityModel.resumable), лишаються «сиротами»
     до першої події від живого процесу (тоді рядок продовжується) або до тайм-ауту (orphan_close).
+  * v2.7: живе завдання сесійного джерела в агрегатах — не далі, ніж остання ознака життя + LIVE_CAP (90 с);
+    якщо пауза перед підхопленням довша за watchdog — старий рядок закривається, робота йде новим рядком.
 
 Кожна операція відкриває власне з'єднання й закриває його: файл бази не тримається відкритим
 (безпечно для кількох потоків, тестів у тимчасових папках і резервного копіювання).
@@ -37,6 +39,8 @@ from typing import Callable
 
 SCHEMA_VERSION = 1
 FLUSH_EVERY = 5.0            # с: як часто зберігати last_ts / tool_count живих завдань
+LIVE_CAP = 90.0              # v2.7: живе завдання сесійного джерела рахується не далі, ніж last + 90 с
+                             # (друга лінія захисту від фантомних годин — основна: watchdog activity.py)
 STATUSES = ("completed", "cancelled", "error")
 DAY = 86400.0
 
@@ -264,8 +268,10 @@ class StatsStore:
             q = c.execute("SELECT agent, accuracy, start_ts, end_ts, tool_count, status FROM tasks "
                           "WHERE status != 'active'")
             rows = [r + (False,) for r in q.fetchall()]
-        for t in self.open.values():
-            rows.append((t["agent"], t["accuracy"], t["start"], now, t["tools"], "active", True))
+        for k, t in self.open.items():
+            # v2.7: сесійні завдання (не «~імпульсні» серії) — лише до останньої ознаки життя + LIVE_CAP
+            end = now if k.startswith("~") else max(t["start"], min(now, t["last"] + LIVE_CAP))
+            rows.append((t["agent"], t["accuracy"], t["start"], end, t["tools"], "active", True))
         for t in self.orphans.values():     # v2.4: очікують підхоплення — час до останньої події вже відпрацьовано
             rows.append((t["agent"], t["accuracy"], t["start"], t["last"], t["tools"], "active", False))
         return rows

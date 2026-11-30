@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8">
-<title>AI OFFICE v2.6</title>
+<title>AI OFFICE v2.7</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
   html, body { margin: 0; height: 100%; background: #120e1a; overflow: hidden; user-select: none;
@@ -61,7 +61,8 @@
   .ai-conf.est { background: #fbe0b0; color: #7a3a0a; border-color: #c99a55; }
   .ai-ses { margin-left: auto; color: var(--muted); white-space: nowrap; font-size: 10px; }
   .info { font-size: 11px; color: var(--muted); margin-top: 3px; min-height: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .afoot { display: flex; justify-content: flex-end; margin-top: 6px; padding-top: 6px; border-top: 1px dashed #e0c08a; }
+  .afoot { display: flex; justify-content: flex-end; gap: 4px; margin-top: 6px; padding-top: 6px; border-top: 1px dashed #e0c08a; }
+  .btn.rst { white-space: nowrap; }
   .btn.fire { background: #f2c2a8; color: #7a1e10; border-color: #8a2e1a; box-shadow: inset -2px -2px 0 #d08a6a, inset 2px 2px 0 #fbe0d0; white-space: nowrap; }
   .btn.fire:hover { background: #f6d2bc; }
   .rm { padding: 0 6px; }
@@ -125,6 +126,21 @@
   .ed-item.locked .ed-lvl { background: #9a2a1a; }
   .seg .btn .ed-lvl { position: static; margin-left: 3px; }
   #edLoungeInfo { font-size: 11px; color: var(--ink2); margin-bottom: 4px; }
+  /* ---- v2.7: скасування вибору, пресети, список задач Kanban ---- */
+  #edCancel { background: #f2c2a8; color: #7a1e10; border-color: #8a2e1a; box-shadow: inset -2px -2px 0 #d08a6a, inset 2px 2px 0 #fbe0d0; }
+  #edCancel:disabled { background: #e8c584; color: var(--ink); border-color: var(--wood); box-shadow: inset -2px -2px 0 var(--wood2), inset 2px 2px 0 #fbe6b8; }
+  #edPresets { display: grid; grid-template-columns: 1fr; gap: 3px; }
+  #edPresets .btn { text-align: left; }
+  #todoModal { position: fixed; inset: 0; z-index: 11; display: flex; align-items: center; justify-content: center; background: rgba(18, 10, 24, .6); }
+  #todoModal.hidden { display: none; }
+  .td-box { width: min(420px, 92vw); max-height: 86vh; display: flex; flex-direction: column; background: var(--parch); color: var(--ink);
+    font-size: 12px; border: 6px solid #8a4e24; box-shadow: 0 0 0 3px #2a160a, inset 0 0 0 3px #b8743a, inset 0 0 0 6px #fff3cf, 8px 10px 0 rgba(0,0,0,.45); }
+  .td-body { padding: 10px 12px; overflow-y: auto; }
+  .td-item { display: flex; align-items: center; gap: 6px; padding: 5px 6px; margin-bottom: 4px; border: 2px solid #d8b47a; background: #fffaea; }
+  .td-item.done span { text-decoration: line-through; color: var(--muted); }
+  .td-item span { flex: 1; word-break: break-word; }
+  .td-item input { width: 16px; height: 16px; accent-color: #6fbf5a; cursor: pointer; }
+  #todoNote { font-size: 11px; color: var(--muted); margin-top: 6px; }
 
   /* ---- v2.2: вікно статистики «Журнал офісу» (дерев'яна рамка + пергамент; v2.5 — контраст і ієрархія) ---- */
   #statsModal { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
@@ -176,7 +192,7 @@
 <button id="mini" class="btn hidden" title="Відкрити панель (H)">🤖</button>
 <div id="panel">
   <div class="ph">
-    <span class="title">⚙ AI OFFICE <small>v2.6</small></span>
+    <span class="title">⚙ AI OFFICE <small>v2.7</small></span>
     <span id="conn" class="off" title="Стан локального трекера">● офлайн</span>
     <span id="winbtns">
       <button class="btn" id="wMin" title="Згорнути вікно">_</button>
@@ -212,6 +228,10 @@
       <button class="btn" id="eventBtn" title="Запустити випадкову подію: піца, вимкнення світла, злива з грозою, кава-брейк або натхнення">🎲 Подія</button>
       <button class="btn" id="dlgBtn" title="Перечитати dialogues.json (власні репліки) без перезапуску">↻ Репліки</button>
     </div>
+    <div class="seg row2">
+      <button class="btn" id="snapBtn" title="Зберегти чистий PNG-знімок сцени офісу (без бічної панелі й сітки редактора)">📷 Знімок офісу</button>
+      <button class="btn" id="todoBtn" title="Список твоїх задач на день (те саме — клік по дошці завдань Kanban в офісі)">🗂️ Задачі дня</button>
+    </div>
     <div class="onote" id="officeNote"></div>
   </div>
 
@@ -227,6 +247,7 @@
       <button class="btn" id="edVariant" title="Інший варіант (рослина, вікно, картина, постер)">✦ Варіант</button>
       <button class="btn" id="edDelete" title="Видалити (Delete)">🗑 Видалити</button>
     </div>
+    <div class="seg row2"><button class="btn" id="edCancel" title="Прибрати предмет із курсора / зняти виділення, не вимикаючи редактор (Esc)">🚫 Скасувати вибір</button></div>
     <div class="seg row2"><button class="btn" id="edMove" title="Перемістити / підняти: клік по предмету — узяти в руку, ще клік — поставити (M)">✋ Перемістити / Підняти</button></div>
     <div id="edAgentRow" class="hidden">
       <div class="addrow row2"><span>Стіл агента:</span><select id="edAgent" title="Закріпити стіл за агентом"></select></div>
@@ -239,6 +260,7 @@
     <div class="sec">Кімната</div>
     <div class="seg" id="edRoom">
       <button class="btn" data-room="office">Основний зал</button>
+      <button class="btn" data-room="wing">Ліва кімната</button>
       <button class="btn" data-room="lounge">Лаунж-зона</button>
     </div>
     <div class="sec">Підлога</div>
@@ -249,6 +271,7 @@
       <button class="btn" data-v="stone">Плитка</button>
       <button class="btn" data-v="checker">Шахова</button>
       <button class="btn" data-v="loft">Лофт</button>
+      <button class="btn" data-v="walnut">Горіх</button>
     </div>
     <div class="sec">Стіни</div>
     <div class="seg" id="edWall">
@@ -258,6 +281,12 @@
       <button class="btn" data-v="indigo">Індиго</button>
       <button class="btn" data-v="library">Бібліотека</button>
     </div>
+    </div>
+    <div class="sec">Готові стилі</div>
+    <div id="edPresets" title="Підлога, стіни й тематичний декір усіх кімнат в 1 клік (з підтвердженням); столи, кухня й шафи лишаються">
+      <button class="btn" data-preset="stardew">🌾 Затишна ферма Stardew</button>
+      <button class="btn" data-preset="loft">🌃 Нічний лофт розробника</button>
+      <button class="btn" data-preset="classic">🏢 Класичний IT-офіс</button>
     </div>
     <div class="sec">Лаунж-зона</div>
     <div id="edLoungeInfo"></div>
@@ -320,8 +349,9 @@
       <p>Бейдж на картці — фактичний стан ШІ, ⏱ — таймер поточного завдання, тег — джерело даних.
         Наведіть на інтеграцію, щоб побачити підказку з підключення (setup_integrations.bat).</p>
       <p>«Час доби: Авто» — за годинником ПК. Клавіша <b>H</b> ховає панель.
-        У редакторі: <b>R</b> / правий клік — повернути, <b>M</b> — перемістити, <b>Del</b> — видалити, <b>Esc</b> — скасувати.</p>
+        У редакторі: <b>R</b> / правий клік — повернути, <b>M</b> — перемістити, <b>Del</b> — видалити, <b>Esc</b> / «🚫 Скасувати вибір» — прибрати предмет із курсора.</p>
       <p><b>Камера:</b> коліщатко миші, перетягування сцени або <b>← →</b> — огляд лаунжу й сусідньої будівлі; <b>Home</b> — назад до офісу.
+        У редакторі — права / середня кнопка, <b>Пробіл + ЛКМ</b> або <b>A / D</b>. Подвійний клік по персонажу — камера стежить за ним.
         Рівень офісу росте від реальної роботи ШІ: 2 XP/хв і 15 XP за завершене завдання.</p>
     </div>
   </div>
@@ -346,6 +376,21 @@
       </div>
     </div>
     <div id="statsTip" class="hidden"></div>
+  </div>
+</div>
+
+<div id="todoModal" class="hidden" role="dialog" aria-modal="true" aria-labelledby="todoTitle">
+  <div class="td-box">
+    <div class="sm-head"><span id="todoTitle">🗂️ Дошка завдань — мої задачі на сьогодні</span>
+      <button class="btn" id="todoClose" title="Закрити (Esc)">✕</button></div>
+    <div class="td-body">
+      <div class="addrow">
+        <input type="text" id="todoText" maxlength="80" placeholder="Нова задача на сьогодні…" style="text-transform:none">
+        <button class="btn" id="todoAdd">+ Додати</button>
+      </div>
+      <div id="todoList" style="margin-top:8px"></div>
+      <div id="todoNote"></div>
+    </div>
   </div>
 </div>
 

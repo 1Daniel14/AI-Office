@@ -17,9 +17,13 @@
    (миска, лежанка, дряпка), прогресія офісу (progression.js: XP, 10 рівнів, +XP над
    персонажами), лаунж-зона (рівень 2), камера з панорамуванням, будівля «Воєнкомат»
    і сценка ТЦК 50/50 (втеча або «виховна бесіда»), кеш спрайтів нерухомих меблів.
+   v2.7: ліва кімната (архів / серверна) — у плануванні (сітка з GX0 = -176), +15 меблів (хом'як, вініл з lo-fi,
+   Kanban-дошка зі списком задач, поштова скринька з листами…), 3 пресети стилю, камера в редакторі (ПКМ / СКМ /
+   Пробіл + ЛКМ, WASD), стеження за персонажем (подвійний клік), корона MVP дня, втома після 30 хв роботи,
+   «📷 Знімок офісу», «Скинути завислу сесію», багатошарові текстури й м'які контактні тіні.
    ========================================================================== */
 
-const VERSION = '2.6';
+const VERSION = '2.7';
 const W = 480, H = 300, T = 8, GW = window.AIOfficeLayout.GW, GH = window.AIOfficeLayout.GH;
 const API_BASE = location.protocol.startsWith('http') ? '' : 'http://127.0.0.1:8765';
 const FONT = '"Lucida Console", Consolas, "Courier New", monospace';
@@ -63,12 +67,18 @@ function circ(cx, cy, r, c) {
   for (let dy = -r; dy <= r; dy++) { const w = Math.floor(Math.sqrt(r * r - dy * dy)); R(cx - w, cy + dy, w * 2 + 1, 1, c); }
 }
 // піксельна еліптична тінь (контактна)
+// v2.7: м'яка контактна тінь — розмита «півтінь» навколо і щільніше ядро під предметом (замість однієї плями)
 function shadowE(cx, cy, rx, ry, a = 0.22) {
-  g.fillStyle = `rgba(24,12,30,${a})`;
-  for (let dy = -ry; dy <= ry; dy++) {
-    const w = Math.round(rx * Math.sqrt(Math.max(0, 1 - (dy / (ry + 0.6)) ** 2)));
-    if (w > 0) g.fillRect(Math.round(cx - w), Math.round(cy + dy), w * 2, 1);
-  }
+  const ring = (rrx, rry, al) => {
+    g.fillStyle = `rgba(24,12,30,${al.toFixed(3)})`;
+    for (let dy = -rry; dy <= rry; dy++) {
+      const w = Math.round(rrx * Math.sqrt(Math.max(0, 1 - (dy / (rry + 0.6)) ** 2)));
+      if (w > 0) g.fillRect(Math.round(cx - w), Math.round(cy + dy), w * 2, 1);
+    }
+  };
+  ring(rx + 2, ry + 1, a * 0.38);
+  ring(rx, ry, a * 0.55);
+  ring(Math.max(1, Math.round(rx * 0.62)), Math.max(0, ry - 1), a * 0.6);
 }
 function line(x0, y0, x1, y1, c) {
   x0 = Math.round(x0); y0 = Math.round(y0); x1 = Math.round(x1); y1 = Math.round(y1);
@@ -99,7 +109,8 @@ catch { settings = Object.assign({}, DEFAULTS); }
 const save = () => { try { localStorage.setItem('ai-office', JSON.stringify(settings)); } catch { /* ignore */ } };
 // v2.4: звуковий рушій (sound.js); без нього — тиха заглушка, симулятор працює як раніше
 const SILENT = { settings: { enabled: false, volume: 0, ambient: false }, ready: false, rainOn: false,
-  play: () => false, tick: () => 0, unlock: () => false, setEnabled: () => false, setVolume: () => 0, setAmbient: () => false };
+  play: () => false, tick: () => 0, unlock: () => false, setEnabled: () => false, setVolume: () => 0, setAmbient: () => false,
+  musicNext: () => -1, musicStop: () => -1, musicTrack: -1, tracks: [] };
 const Sound = (window.AIOfficeSound && window.AIOfficeSound.createSound()) || SILENT;
 
 // ---------- планування офісу (v2.5: дані — з редактора, модель — editor.js) ----------
@@ -131,7 +142,7 @@ let WINDOWS = [];                       // вікна з планування (�
 const DESKS = [];                       // столи: { id, it, x, y, w, owner }
 // v2.3: кава — спершу заварити (обличчям до машини), потім пити, повернувшись до офісу (дані місць — editor.js)
 const SPOT_KINDS = ['cooler', 'donut', 'fridge', 'coffee', 'couch', 'window', 'books', 'server', 'arcade', 'guitar', 'plant', 'aquarium', 'pizza',
-  'fire', 'minifridge', 'pouf', 'laptop'];
+  'fire', 'minifridge', 'pouf', 'laptop', 'hamster', 'vinyl', 'retro', 'printer', 'beanbag', 'trophy', 'armchair'];
 let SPOTS = {};
 let PIZZA_SPOTS = [], PIZZA_DROP = null, PIZZA_TABLE = null, CAT_BED = null;
 // v2.6: місця кота (миска / лежанка / дряпка / тепло каміна), каміни (іскри, потріскування), анімації меблів
@@ -202,13 +213,13 @@ function lineFree(a, b) {
   const d = Math.hypot(b.x - a.x, b.y - a.y), n = Math.ceil(d / 2);
   for (let i = 1; i <= n; i++) {
     const x = a.x + (b.x - a.x) * i / n, y = a.y + (b.y - a.y) * i / n;
-    if (!free(Math.floor(x / T), Math.floor(y / T))) return false;
+    if (!free(LAY.cellX(x), Math.floor(y / T))) return false;
   }
   return true;
 }
 function findPath(sx, sy, tx, ty) {
-  const s = nearestFree(Math.floor(sx / T), Math.floor(sy / T));
-  const tcx = Math.floor(tx / T), tcy = Math.floor(ty / T);
+  const s = nearestFree(LAY.cellX(sx), Math.floor(sy / T));   // v2.7: сітка зсунута на ліву кімнату
+  const tcx = LAY.cellX(tx), tcy = Math.floor(ty / T);
   const gl = nearestFree(tcx, tcy);
   if (!s || !gl) return null;
   const N = GW * GH, start = s[1] * GW + s[0], goal = gl[1] * GW + gl[0];
@@ -237,7 +248,7 @@ function findPath(sx, sy, tx, ty) {
   const cells = [];
   for (let c = goal; c !== start && c !== -1; c = came[c]) cells.push(c);
   cells.reverse();
-  const pts = cells.map(c => ({ x: (c % GW) * T + T / 2, y: ((c / GW) | 0) * T + T / 2 }));
+  const pts = cells.map(c => LAY.cellCenter(c));
   const exactOk = gl[0] === tcx && gl[1] === tcy;
   if (exactOk) { if (pts.length) pts[pts.length - 1] = { x: tx, y: ty }; else pts.push({ x: tx, y: ty }); }
   // «натягування нитки» — прибираємо зайві вузли
@@ -251,10 +262,12 @@ function findPath(sx, sy, tx, ty) {
   return out;
 }
 function randomFloorPoint() {
-  const maxCx = (LAY.loungeOpen() ? LAY.LOUNGE.x1 : LAY.ROOM.x1) / T - 1;   // v2.6: зал (+ лаунж, якщо відкритий)
+  // v2.6: зал (+ лаунж, якщо відкритий); v2.7: + ліва кімната (архів / серверна)
+  const extra = [LAY.WING].concat(LAY.loungeOpen() ? [LAY.LOUNGE] : []);
   for (let i = 0; i < 60; i++) {
-    const cx = randi(2, maxCx), cy = randi(8, 25);
-    if (free(cx, cy) && REACH[cy * GW + cx]) return { x: cx * T + T / 2, y: cy * T + T / 2 };   // v2.5: лише досяжні
+    const RM = Math.random() < 0.62 ? LAY.ROOM : pick(extra);
+    const cx = randi(LAY.cellX(RM.x0) + 1, LAY.cellX(RM.x1) - 1), cy = randi(8, 25);
+    if (free(cx, cy) && REACH[cy * GW + cx]) return { x: LAY.cellToX(cx) + T / 2, y: cy * T + T / 2 };   // v2.5: лише досяжні
   }
   return { x: 240, y: 130 };
 }
@@ -303,6 +316,14 @@ const ACTIVITIES = [
   { w: 1.6, spots: 'minifridge', t: [3, 5], says: () => ['Пшшш! Лимонадик!', 'Охолоджую радіатори', 'Холодненьке...', 'Енергетик для нейронів'] },
   { w: 1.3, spots: 'pouf', t: [5, 8], says: () => ['М\'якенько...', 'Пуф — найкращий інтерфейс', 'Посиджу хвилинку'] },
   { w: 1, spots: 'laptop', t: [4, 6], says: () => ['Гляну пошту...', 'Хто закомітив у main?!', 'Ще один PR на рев\'ю...'] },
+  // v2.7: нові меблі (лише якщо їх поставили)
+  { w: 1.4, spots: 'hamster', t: [4, 6], says: () => (hamster.asleep ? ['Тсс, хом\'як спить...', 'Спи, маленький сервере'] : ['Біжи, Байтику, біжи!', 'Він швидший за наш CI', 'Хом\'як-аптайм 100%']) },
+  { w: 1.2, spots: 'vinyl', t: [5, 8], says: () => ['Ох, цей тріск вінілу...', 'Lo-fi для концентрації', 'Класика 8-bit!'] },
+  { w: 1, spots: 'retro', t: [4, 7], says: () => ['C:\\> dir', 'Тут ще DOS!', 'Ностальгія в 640 КБ'] },
+  { w: 1, spots: 'printer', t: [4, 6], says: () => ['Друкую собі фігурку', 'Шар за шаром...', 'Ще 99% — і готово'] },
+  { w: 1.4, spots: 'beanbag', t: [6, 9], says: () => ['Плюх!', 'Мішок поглинає мене...', 'Ідеальна ергономіка'] },
+  { w: 1, spots: 'trophy', t: [3, 5], says: () => ['Наші нагороди!', 'Кубок за 0 багів', 'Колись і я тут буду'] },
+  { w: 1.3, spots: 'armchair', t: [6, 10], says: () => ['Почитаю в тиші архіву', 'Затишне крісло...', 'Ще розділ — і до роботи'] },
   { w: 2.5, street: true, t: [5, 9], says: () => streetLines() },
   { w: 3, wander: true },
 ];
@@ -448,6 +469,8 @@ class Robot {
     this.aiPrev = undefined; this.mutterT = rand(4, 8);
     // v2.6: сценка Воєнкомату (зірочки / присмирнілий) і «живий» XP
     this.dizzy = 0; this.meek = false;
+    // v2.7: втома після 30+ хв безперервної роботи (позіхання, бажання кави)
+    this.workT = 0; this.yawnT = rand(5, 20); this.wantCoffee = false; this.resetArm = 0;
   }
   /** v2.4: коротка репліка на зміну реального стану ШІ (лише візуально, без впливу на завдання). */
   aiMutter(dt) {
@@ -499,6 +522,7 @@ class Robot {
     this.chatCooldown -= dt;
     if (this.react && (this.react.t += dt) >= this.react.dur) this.react = null;
     this.idleT = this.mode() === 'WORKING' ? 0 : this.idleT + dt;
+    updateFatigue(this, dt);   // v2.7
     this.aiMutter(dt);
     if (this.busy) return; // рухом керує сценка «звільнення»
     if (this.mode() === 'WORKING' && this.desk) {   // v2.5: без столу (редактор) — як відпочинок
@@ -568,7 +592,7 @@ function startChat(a, b) {
   let p = null;
   for (let i = 0; i < 25 && !p; i++) {
     const q = randomFloorPoint();
-    if (free(Math.floor((q.x - 10) / T), Math.floor(q.y / T)) && free(Math.floor((q.x + 10) / T), Math.floor(q.y / T))) p = q;
+    if (free(LAY.cellX(q.x - 10), Math.floor(q.y / T)) && free(LAY.cellX(q.x + 10), Math.floor(q.y / T))) p = q;
   }
   if (!p) return false;
   b.clearTasks();
@@ -607,6 +631,11 @@ function planNap(r) {
 }
 function planIdle(r) {
   if (joinPizza(r)) return;   // v2.4: на столі піца — підійти перекусити
+  if (r.wantCoffee) {         // v2.7: після довгої роботи — спершу кава
+    const t = (SPOTS.coffee || []).some(s => !s.occ) ? planActivity(r, ACTIVITIES.find(a => a.spots === 'coffee')) : null;
+    r.wantCoffee = false;
+    if (t) { r.workT = 0; r.react = { kind: 'emote', emote: 'coffee', t: 0, dur: 2 }; r.tasks = t.concat([{ type: 'wait', t: rand(0.6, 1.6) }]); return; }
+  }
   if (r.idleT > NAP_AFTER && Math.random() < 0.35) { const nap = planNap(r); if (nap) { r.tasks = nap; return; } }
   const partners = robots.filter(o => o !== r && canChat(o));
   if (canChat(r) && partners.length && Math.random() < 0.3 && startChat(r, pick(partners))) return;
@@ -1104,10 +1133,11 @@ function updateParticles(dt) {
       if (p.y >= p.gy) { p.dead = true; if (Math.random() < 0.5) particles.push({ k: 'splash', x: p.x, y: p.gy, life: 0.18 }); }
     } else if (p.k === 'splash') {
       if ((p.life -= dt) <= 0) p.dead = true;
-    } else if (p.k === 'puff' || p.k === 'dust' || p.k === 'spark' || p.k === 'confetti') {   // v2.6: пил, іскри, конфеті
+    } else if (p.k === 'puff' || p.k === 'dust' || p.k === 'spark' || p.k === 'confetti' || p.k === 'note') {   // v2.6: пил, іскри, конфеті; v2.7: нотки
       p.life += dt; p.x += p.vx * dt; p.y += p.vy * dt;
       if (p.k === 'spark') { p.vx *= 1 - dt * 1.5; p.x += Math.sin(p.life * 9 + p.ph) * 4 * dt; }
       else if (p.k === 'confetti') { p.vy = Math.min(p.vy + 30 * dt, 34); p.x += Math.sin(p.life * 5 + p.ph) * 14 * dt; }
+      else if (p.k === 'note') p.x += Math.sin(p.life * 4 + p.ph) * 8 * dt;
       if (p.life > p.max) p.dead = true;
     } else {
       p.ph += dt * 2;
@@ -1138,6 +1168,12 @@ function drawParticles() {
     }
     if (p.k === 'confetti') {
       g.globalAlpha = Math.min(1, (p.max - p.life) * 2); R(p.x, p.y, Math.sin(p.life * 8 + p.ph) > 0 ? 2 : 1, 1, p.c); g.globalAlpha = 1;
+      continue;
+    }
+    if (p.k === 'note') {   // v2.7: ♪ над вініловим програвачем
+      g.globalAlpha = Math.min(1, (p.max - p.life) * 1.5);
+      R(p.x, p.y, 2, 2, p.c); R(p.x + 1, p.y - 4, 1, 4, p.c); R(p.x + 2, p.y - 4, 1, 1, p.c); R(p.x + 3, p.y - 3, 1, 1, p.c);
+      g.globalAlpha = 1;
       continue;
     }
     if (!isOutdoor(p.x, p.y)) continue;
@@ -1212,13 +1248,19 @@ function computeAmbient(h = ambHour == null ? todTarget() : ambHour) {
 const PAT = {};
 function makeTile(w, h, fn) { const c = document.createElement('canvas'); c.width = w; c.height = h; withCtx(c.getContext('2d'), fn); return c; }
 function plank(x, y, len, col, seam) {
-  R(x, y, len, 8, col);
-  R(x, y, len, 1, shade(col, 0.16)); R(x, y + 7, len, 1, seam);
-  R(x + len - 1, y, 1, 7, shade(col, -0.32));
-  for (let k = 0; k < 5; k++) { const gx = x + 2 + srnd() * (len - 10), gy = y + 2 + Math.floor(srnd() * 4); R(gx, gy, 3 + srnd() * 7, 1, shade(col, -0.1)); }
-  for (let k = 0; k < 2; k++) R(x + 2 + srnd() * (len - 6), y + 1 + Math.floor(srnd() * 5), 2 + srnd() * 4, 1, shade(col, 0.07));
-  if (srnd() < 0.45) { const kx = x + 4 + srnd() * (len - 10); R(kx, y + 3, 3, 2, shade(col, -0.2)); R(kx + 1, y + 3, 1, 1, shade(col, -0.36)); }
-  R(x + 2, y + 4, 1, 1, shade(col, -0.4)); R(x + len - 3, y + 4, 1, 1, shade(col, -0.4)); // цвяшки
+  // v2.7: 5 тонів на дошку — відблиск, світла смуга, основа, затінений низ, шов; волокна, сучки з кільцями
+  const t = [shade(col, -0.34), shade(col, -0.14), col, shade(col, 0.1), shade(col, 0.22)];
+  R(x, y, len, 8, t[2]);
+  R(x, y, len, 1, t[4]); R(x, y + 1, len, 1, t[3]); R(x, y + 6, len, 1, t[1]); R(x, y + 7, len, 1, seam);
+  R(x + len - 1, y, 1, 7, t[0]); R(x, y + 1, 1, 6, t[3]);
+  for (let k = 0; k < 6; k++) { const gx = x + 2 + srnd() * (len - 10), gy = y + 2 + Math.floor(srnd() * 4); R(gx, gy, 3 + srnd() * 8, 1, k % 3 ? t[1] : shade(col, -0.2)); }
+  for (let k = 0; k < 3; k++) R(x + 2 + srnd() * (len - 6), y + 2 + Math.floor(srnd() * 4), 2 + srnd() * 5, 1, t[3]);
+  if (srnd() < 0.5) {   // сучок: темне ядро, кільце й «обтікання» волокон
+    const kx = Math.floor(x + 5 + srnd() * (len - 12)), ky = y + 3;
+    R(kx - 2, ky - 1, 6, 1, t[1]); R(kx - 1, ky, 4, 2, t[1]); R(kx, ky, 2, 2, shade(col, -0.3)); R(kx, ky, 1, 1, shade(col, -0.45));
+    R(kx - 3, ky + 2, 8, 1, t[1]);
+  }
+  R(x + 2, y + 4, 1, 1, shade(col, -0.45)); R(x + 2, y + 3, 1, 1, t[4]); R(x + len - 3, y + 4, 1, 1, shade(col, -0.45)); // цвяшки з відблиском
 }
 function woodTile(pal, seam) {
   return makeTile(96, 32, () => {
@@ -1238,8 +1280,8 @@ function buildPatterns(target) {
   const s = settings.season;
   seedV = 4242;
   const tiles = {};
-  tiles.wood = woodTile(['#a8713f', '#b07a46', '#a06a3a', '#b8814c', '#a5703f', '#ad7642'], '#6a4222');
-  tiles.woodDark = woodTile(['#8a5a34', '#94633a', '#83552f', '#9a693e'], '#553219');
+  tiles.wood = woodTile(['#a8713f', '#b47c48', '#9e6838', '#bc854e', '#a5703f', '#b07844', '#98653a'], '#6a4222');
+  tiles.woodDark = woodTile(['#7e5230', '#8a5a34', '#734a2b', '#94633a', '#80542f'], '#4a2a14');
   tiles.tile = makeTile(16, 16, () => { // об'ємна кухонна плитка
     for (const [tx, ty, c] of [[0, 0, '#efe7d3'], [8, 0, '#d4c6aa'], [0, 8, '#d4c6aa'], [8, 8, '#efe7d3']]) {
       R(tx, ty, 8, 8, '#a2967e'); R(tx, ty, 7, 7, c);
@@ -1252,46 +1294,61 @@ function buildPatterns(target) {
     R(0, 0, 16, 12, '#b5cbd2');
     for (const [x, y] of [[0, 0], [8, 0], [-4, 6], [4, 6], [12, 6]]) { R(x, y, 7, 5, '#d8e8ec'); R(x, y, 7, 1, '#eef6f8'); R(x + 6, y + 1, 1, 4, '#c2d6dc'); }
   });
-  tiles.paper = makeTile(12, 16, () => {
-    R(0, 0, 12, 16, '#ead8b0'); R(0, 0, 3, 16, '#e1cb9e'); R(3, 0, 1, 16, '#efe0bc');
-    R(7, 4, 1, 1, '#d6bc8a'); R(6, 5, 3, 1, '#d6bc8a'); R(7, 6, 1, 1, '#d6bc8a');
-    R(7, 12, 1, 1, '#dcc49a');
+  tiles.paper = makeTile(12, 16, () => { // v2.7: шпалери — смуга з тисненням, квітковий мотив у 3 тонах
+    R(0, 0, 12, 16, '#ead8b0'); R(0, 0, 3, 16, '#e1cb9e'); R(3, 0, 1, 16, '#f2e4c2'); R(2, 0, 1, 16, '#d8c090');
+    R(7, 3, 1, 1, '#c8a878'); R(6, 4, 3, 1, '#d6bc8a'); R(7, 5, 1, 1, '#c8a878'); R(7, 4, 1, 1, '#b8945e'); R(5, 4, 1, 1, '#e8d4a8'); R(9, 4, 1, 1, '#e8d4a8');
+    R(7, 6, 1, 3, '#cdb486'); R(8, 8, 1, 1, '#a8b878');
+    R(7, 12, 1, 1, '#dcc49a'); R(6, 13, 1, 1, '#e4cfa4'); R(8, 13, 1, 1, '#e4cfa4');
   });
-  tiles.walk = makeTile(32, 10, () => { // бруківка тротуару
-    R(0, 0, 32, 10, '#958d80');
+  tiles.walk = makeTile(32, 10, () => { // v2.7: деталізована бруківка — заокруглені камені в 4 тонах, шви, мох
+    R(0, 0, 32, 10, '#857d70');
     const st = (x, y, w) => {
       for (const sh of [0, -32, 32]) {
-        const xx = x + sh, c = spick(['#c4bdb0', '#beb6a8', '#c9c2b6']);
-        R(xx, y, w, 4, c); R(xx, y, w, 1, shade(c, 0.18)); R(xx, y + 3, w, 1, shade(c, -0.1)); R(xx + w - 1, y, 1, 4, shade(c, -0.08));
+        const xx = x + sh, c = spick(['#c4bdb0', '#b8b0a2', '#cbc4b8', '#bfb6a6']);
+        R(xx + 1, y, w - 2, 4, c); R(xx, y + 1, w, 2, c);
+        R(xx + 1, y, w - 2, 1, shade(c, 0.22)); R(xx, y + 1, 1, 2, shade(c, 0.12));
+        R(xx + 1, y + 3, w - 2, 1, shade(c, -0.14)); R(xx + w - 1, y + 1, 1, 2, shade(c, -0.1));
+        R(xx + 2 + Math.floor(srnd() * (w - 5)), y + 1 + Math.floor(srnd() * 2), 2, 1, shade(c, -0.07));
       }
     };
     st(0, 0, 15); st(16, 0, 15); st(-8, 5, 15); st(8, 5, 15); st(24, 5, 15);
-    for (let i = 0; i < 10; i++) R(Math.floor(srnd() * 32), Math.floor(srnd() * 10), 1, 1, '#aaa294');
+    for (let i = 0; i < 6; i++) R(Math.floor(srnd() * 32), Math.floor(srnd() * 10), 1, 1, '#a49c8e');
+    if (s !== 'winter') for (let i = 0; i < 3; i++) R(Math.floor(srnd() * 32), srnd() < 0.5 ? 4 : 9, 2, 1, s === 'autumn' ? '#7a7a3a' : '#6a8a4a');
   });
   tiles.asphalt = makeTile(64, 64, () => {
     R(0, 0, 64, 64, '#4a4a53');
     for (let i = 0; i < 520; i++) R(Math.floor(srnd() * 64), Math.floor(srnd() * 64), 1, 1, spick(['#55555e', '#404048', '#52525a', '#3c3c44']));
     for (let i = 0; i < 26; i++) R(Math.floor(srnd() * 64), Math.floor(srnd() * 64), 1, 1, '#6a6a72');
   });
-  tiles.grass = makeTile(32, 32, () => {
+  tiles.grass = makeTile(32, 32, () => { // v2.7: трава — плями тону, травинки в 4 тонах, конюшина й квіточки
     const base = s === 'winter' ? '#e6edf5' : s === 'autumn' ? '#8a9440' : '#5f9e3f';
     R(0, 0, 32, 32, base);
-    const dk = shade(base, -0.16), lt = shade(base, 0.16);
-    for (let i = 0; i < 80; i++) {
+    const t = [shade(base, -0.26), shade(base, -0.13), shade(base, 0.12), shade(base, 0.26)];
+    for (let i = 0; i < 6; i++) { const x = Math.floor(srnd() * 28), y = Math.floor(srnd() * 28); R(x, y, 5, 3, srnd() < 0.5 ? t[1] : t[2]); R(x + 1, y - 1, 3, 5, srnd() < 0.5 ? t[1] : t[2]); }
+    for (let i = 0; i < 90; i++) {
       const x = Math.floor(srnd() * 32), y = Math.floor(srnd() * 32);
       if (s === 'winter') R(x, y, 2, 1, srnd() < 0.5 ? '#d2dcea' : '#f8fbfe');
-      else { R(x, y, 1, 2, srnd() < 0.55 ? dk : lt); if (srnd() < 0.25) R(x + 1, y, 1, 1, shade(base, 0.3)); }
+      else { const h = 2 + Math.floor(srnd() * 2); R(x, y, 1, h, srnd() < 0.5 ? t[0] : t[1]); R(x, y, 1, 1, srnd() < 0.6 ? t[3] : t[2]); }
     }
-    if (s === 'autumn') for (let i = 0; i < 5; i++) R(Math.floor(srnd() * 31), Math.floor(srnd() * 32), 2, 1, spick(['#d9772b', '#e9a23b', '#b8452a']));
+    if (s === 'summer') for (let i = 0; i < 3; i++) { const x = Math.floor(srnd() * 30), y = Math.floor(srnd() * 30); R(x, y, 2, 1, '#4a8a34'); R(x, y + 1, 2, 1, '#6aac4a'); R(x + 1, y - 1, 1, 1, spick(['#fff8e0', '#ffe46a'])); }
+    if (s === 'autumn') for (let i = 0; i < 6; i++) R(Math.floor(srnd() * 31), Math.floor(srnd() * 32), 2, 1, spick(['#d9772b', '#e9a23b', '#b8452a']));
   });
-  tiles.roof = makeTile(16, 8, () => {
-    const c = s === 'winter' ? '#e8eef6' : '#7a3a2a', hi = s === 'winter' ? '#ffffff' : '#9a5038', lo = s === 'winter' ? '#b8c4d4' : '#4e2018';
+  tiles.roof = makeTile(16, 8, () => { // v2.7: черепиця «лусочкою» — 4 тони, заокруглений низ, тінь від верхнього ряду
+    const c = s === 'winter' ? '#e8eef6' : '#7a3a2a', hi = s === 'winter' ? '#ffffff' : '#a85a40', lo = s === 'winter' ? '#b8c4d4' : '#4a1c14';
     R(0, 0, 16, 8, lo);
-    for (const [x, y] of [[0, 0], [8, 0], [-4, 4], [4, 4], [12, 4]]) { R(x, y, 7, 3, c); R(x, y, 7, 1, hi); R(x + 1, y + 2, 5, 1, shade(c, -0.08)); }
+    for (const [x, y] of [[0, 0], [8, 0], [-4, 4], [4, 4], [12, 4]]) {
+      const cc = (x + y) % 3 ? c : shade(c, -0.06);
+      R(x, y, 7, 3, cc); R(x + 1, y + 3, 5, 1, cc); R(x, y, 7, 1, hi); R(x, y + 1, 1, 2, shade(cc, 0.1));
+      R(x + 6, y + 1, 1, 2, shade(cc, -0.18)); R(x + 1, y + 3, 5, 1, shade(cc, -0.12)); R(x + 2, y + 4, 3, 1, 'rgba(30,8,4,.25)');
+    }
   });
-  tiles.brick = makeTile(16, 8, () => {
-    R(0, 0, 16, 8, '#c4b398');
-    for (const [x, y] of [[0, 0], [8, 0], [-4, 4], [4, 4], [12, 4]]) { const c = spick(['#a4553b', '#9a4c34', '#ad5e42']); R(x, y, 7, 3, c); R(x, y, 7, 1, shade(c, 0.18)); }
+  tiles.brick = makeTile(16, 8, () => { // v2.7: об'ємна цегла — заглиблений розчин, відблиск, тінь, крапчастість
+    R(0, 0, 16, 8, '#b8a68a'); R(0, 3, 16, 1, '#9a8a70'); R(0, 7, 16, 1, '#9a8a70');
+    for (const [x, y] of [[0, 0], [8, 0], [-4, 4], [4, 4], [12, 4]]) {
+      const c = spick(['#a4553b', '#9a4c34', '#ad5e42', '#b0603f']);
+      R(x, y, 7, 3, c); R(x, y, 7, 1, shade(c, 0.22)); R(x, y + 1, 1, 2, shade(c, 0.1)); R(x + 6, y + 1, 1, 2, shade(c, -0.2)); R(x + 1, y + 2, 5, 1, shade(c, -0.1));
+      R(x + 2 + Math.floor(srnd() * 3), y + 1, 1, 1, shade(c, -0.22));
+    }
   });
   // ---- v2.5: стилі підлоги й стін для редактора ----
   tiles.laminate = woodTile(['#c99c64', '#d1a66e', '#c59660', '#d6ae78', '#cda06a'], '#8a6238');
@@ -1312,11 +1369,12 @@ function buildPatterns(target) {
     };
     slab(0, 0, 11, 7); slab(12, 0, 11, 7); slab(-6, 8, 11, 7); slab(6, 8, 11, 7); slab(18, 8, 11, 7);
   });
-  tiles.wallWood = makeTile(24, 34, () => { // дерев'яні панелі на всю стіну
+  tiles.wallWood = makeTile(24, 34, () => { // v2.7: дерев'яні панелі — шпунт, 4 тони, волокна й сучок
     for (let i = 0; i < 4; i++) {
       const x = i * 6, c = ['#b07a46', '#a8723f', '#b8844e', '#a5703c'][i];
-      R(x, 0, 6, 34, c); R(x, 0, 1, 34, shade(c, 0.18)); R(x + 5, 0, 1, 34, shade(c, -0.3));
-      R(x + 2, 4 + i * 7, 1, 4, shade(c, -0.12)); R(x + 3, 20 - i * 3, 1, 3, shade(c, -0.1));
+      R(x, 0, 6, 34, c); R(x, 0, 1, 34, shade(c, 0.22)); R(x + 1, 0, 1, 34, shade(c, 0.08)); R(x + 4, 0, 1, 34, shade(c, -0.12)); R(x + 5, 0, 1, 34, shade(c, -0.38));
+      R(x + 2, 4 + i * 7, 1, 5, shade(c, -0.14)); R(x + 3, 20 - i * 3, 1, 4, shade(c, -0.1)); R(x + 2, 28 - i * 2, 2, 1, shade(c, 0.12));
+      if (i === 2) { R(x + 2, 12, 2, 2, shade(c, -0.28)); R(x + 2, 12, 1, 1, shade(c, -0.42)); }
     }
   });
   // ---- v2.6: шахова плитка, темний лофт, нічний індиго, бібліотечні панелі ----
@@ -1351,7 +1409,13 @@ function buildPatterns(target) {
   });
   for (const k in tiles) PAT[k] = target.createPattern(tiles[k], 'repeat');
 }
-const FLOOR_PAT = { parquet: 'wood', laminate: 'laminate', carpet: 'carpet', stone: 'stone', checker: 'checker', loft: 'loft' };
+/** v2.7: карниз під стелею й декоративний бордюр над дерев'яною панеллю (на всю задню стіну зали й лівої кімнати). */
+function wallTrim(x0, x1) {
+  R(x0, 5, x1 - x0, 1, 'rgba(30,14,8,.28)'); R(x0, 6, x1 - x0, 1, 'rgba(30,14,8,.12)');
+  R(x0, 30, x1 - x0, 4, '#7a4a2a'); R(x0, 30, x1 - x0, 1, '#a8703f'); R(x0, 33, x1 - x0, 1, '#4a2c18');
+  for (let x = Math.floor(x0 / 6) * 6; x < x1; x += 6) { R(x + 1, 31, 2, 2, '#c8925a'); R(x + 1, 31, 1, 1, '#e8b878'); R(x + 4, 32, 1, 1, '#5a3418'); }
+}
+const FLOOR_PAT = { parquet: 'wood', laminate: 'laminate', carpet: 'carpet', stone: 'stone', checker: 'checker', loft: 'loft', walnut: 'woodDark' };
 const WALL_PAT = { paper: 'paper', wood: 'wallWood', brick: 'brick', indigo: 'indigo', library: 'library' };
 
 const BOOKS = ['#b8452a', '#3a6ab0', '#e0b03a', '#4a9a5a', '#7a4ab0', '#d87a3a', '#2a8a8a', '#c04a7a', '#e8e0c8'];
@@ -1492,7 +1556,9 @@ function buildStatic() {
       if (-y0 >= 14) { R(150, -13, 10, 10, OUT); R(151, -12, 8, 9, '#8a8a92'); R(151, -12, 8, 1, '#b0b0b8'); } // вентиляція
     }
     // --- задня стіна ---
-    fp(wl, 0, KITCHEN_X - wl, 34, WALL_PAT[layout.wall] || 'paper');   // v2.5: стиль стін — з редактора
+    fp(0, 0, KITCHEN_X, 34, WALL_PAT[layout.wall] || 'paper');   // v2.5: стиль стін — з редактора
+    if (wl < 0) fp(wl, 0, -wl, 34, WALL_PAT[layout.wall3] || 'paper');   // v2.7: стіни лівої кімнати — свій стиль
+    wallTrim(wl, KITCHEN_X);   // v2.7: бордюр шпалер / карниз
     R(wl, 34, KITCHEN_X - wl, 18, '#8b5a33'); R(wl, 34, KITCHEN_X - wl, 2, '#a8703f');
     for (let x = Math.floor(wl / 12) * 12; x < KITCHEN_X; x += 12) { R(x, 36, 1, 16, '#6e4426'); R(x + 1, 36, 1, 16, '#9a6a3e'); }
     fp(KITCHEN_X, 4, 480 - KITCHEN_X, 48, 'subway');
@@ -1508,7 +1574,7 @@ function buildStatic() {
     drawStaticItems(sc, 'wall');   // v2.5: дошка, картини, постери — з планування
     // --- підлога ---
     fp(0, 56, KITCHEN_X, 156, FLOOR_PAT[layout.floor] || 'wood');   // v2.5: стиль підлоги — з редактора
-    if (wl < 0) fp(wl, 56, -wl, 156, 'woodDark');
+    if (wl < 0) fp(wl, 56, -wl, 156, FLOOR_PAT[layout.floor3] || 'woodDark');   // v2.7: підлога лівої кімнати
     fp(KITCHEN_X, 56, 480 - KITCHEN_X, 156, 'tile');
     R(KITCHEN_X - 1, 56, 2, 156, '#6e4524');
     if (lounge) fp(BLD_R - 8, 56, LBLD_R - BLD_R + 8, 156, FLOOR_PAT[layout.floor2] || 'carpet');   // v2.6: підлога лаунжу
@@ -1522,37 +1588,15 @@ function buildStatic() {
     R(0, 0, 6, 220, '#3a2416'); R(1, 0, 4, 220, '#6b4226'); R(1, 0, 1, 220, '#8a5a34');
     for (let i = 0; i < 4; i++) R(6 + i, 56, 1, 156, `rgba(30,14,8,${0.22 - i * 0.05})`);
     if (wl < 0) {
-      fp(0, 126, 6, 36, 'wood'); R(0, 124, 6, 2, '#2a180e'); R(0, 162, 6, 2, '#2a180e');
+      // v2.7: прохід у перегородці — там само, де й у сітці (WING_DOOR), з порогом
+      const D = LAY.WING_DOOR;
+      fp(0, D.y0, 6, D.y1 - D.y0, FLOOR_PAT[layout.floor3] || 'woodDark'); R(0, D.y0, 6, D.y1 - D.y0, 'rgba(60,30,10,.25)');
+      R(0, D.y0 - 2, 6, 2, '#2a180e'); R(0, D.y1, 6, 2, '#2a180e'); R(1, D.y0 - 2, 4, 1, '#6b4226');
       for (let i = 0; i < 4; i++) R(-1 - i, 56, 1, 156, `rgba(30,14,8,${0.2 - i * 0.045})`);
     }
     // права зовнішня стіна (v2.6: з дверима до лаунжу, якщо він відкритий)
     staticRightWall(lounge);
-    // --- ліве крило: архів / бібліотека ---
-    if (wl < 0) {
-      let i = 0;
-      for (let x = -38; x > wl - 40; x -= 34, i++) {
-        const kind = ['shelf', 'rack', 'shelf', 'cabinet', 'shelf', 'shelf', 'rack'][i % 7];
-        if (kind === 'shelf') bookshelfTall(x, 64);
-        else if (kind === 'rack') { rackBody(x + 8, 66, 46, WING_LEDS); }
-        else filingCabinet(x + 7, 64);
-      }
-      i = 0;
-      for (let x = -70; x > wl - 60; x -= 76, i++) {
-        const b = 140; // архівний стелаж із коробками
-        shadowE(x + 22, b, 24, 3, 0.28);
-        R(x - 1, b - 21, 46, 21, OUT); R(x, b - 20, 44, 20, '#7a4a26'); R(x, b - 20, 44, 2, '#9a6a3a');
-        for (let r = 0; r < 2; r++) {
-          R(x + 2, b - 17 + r * 9, 40, 7, '#2e1a10');
-          for (let k = 0; k < 4; k++) { const c = spick(['#c8a070', '#b89060', '#d4b080']); R(x + 3 + k * 10, b - 16 + r * 9, 8, 6, c); R(x + 3 + k * 10, b - 16 + r * 9, 8, 1, shade(c, 0.2)); R(x + 5 + k * 10, b - 14 + r * 9, 4, 2, '#f4f0e6'); }
-        }
-        if (i % 2 === 0) { // крісло для читання + торшер
-          const ax = x + 14, ab = 196;
-          shadowE(ax + 8, ab, 11, 2, 0.28);
-          R(ax - 1, ab - 15, 18, 15, OUT); R(ax, ab - 14, 16, 8, '#4a7a5a'); R(ax, ab - 14, 16, 1, '#6a9a7a'); R(ax, ab - 7, 16, 6, '#3a6a4a'); R(ax, ab - 12, 3, 11, '#2e5a3e'); R(ax + 13, ab - 12, 3, 11, '#2e5a3e');
-          R(ax + 22, ab - 28, 1, 28, '#3a3a40'); R(ax + 18, ab - 32, 9, 4, '#f0d890'); R(ax + 19, ab - 2, 7, 2, '#3a3a40');
-        } else bushStatic(x + 22, 186, 5);
-      }
-    }
+    // --- ліве крило: архів / серверна — v2.7: меблі тепер із планування (стійки, шафи, тумби, стелажі) ---
     // --- v2.6: праве «зовні»: лаунж (або будмайданчик), вулична доріжка, Воєнкомат (або парковка) ---
     if (x1 > BLD_R + 4) {
       if (!lounge) staticLoungeLot();
@@ -1862,15 +1906,22 @@ function drawWindow(win, idx) {
       Rc(px, py, 2, 1, '#e9a23b', box);
     }
   }
+  // v2.7: глибина укосу (тінь зверху й ліворуч), діагональні відблиски скла
+  Rc(x, y, w, 2, 'rgba(30,14,8,.32)', box); Rc(x, y + 2, 2, h - 2, 'rgba(30,14,8,.2)', box); Rc(x + w - 1, y, 1, h, 'rgba(255,240,210,.18)', box);
+  for (let k = 0; k < 5; k++) { Rc(x + 6 + k, y + 10 - k, 1, 1, 'rgba(255,255,255,.3)', box); Rc(x + w - 14 + k, y + h - 6 - k, 1, 1, 'rgba(255,255,255,.18)', box); }
   // відблиск, рама, підвіконня, штори
   Rc(x + 4, y + 3, 1, 6, 'rgba(255,255,255,.45)', box); Rc(x + 6, y + 3, 1, 3, 'rgba(255,255,255,.35)', box);
   R(x + Math.floor(w / 2) - 1, y, 2, h, '#6b4426'); R(x, y + Math.floor(h / 2) - 1, w, 2, '#6b4426');
   R(x - 5, y + h + 2, w + 10, 3, '#7a5034'); R(x - 5, y + h + 2, w + 10, 1, '#9a6a44'); R(x - 5, y + h + 5, w + 10, 1, 'rgba(30,14,8,.35)');
   if (s === 'winter') { R(x, y + h - 2, w, 2, '#f4f8ff'); R(x, y, 3, 2, '#eaf2ff'); R(x + w - 3, y, 3, 2, '#eaf2ff'); }
-  R(x - 4, y - 3, 4, h + 4, '#b84a3a'); R(x + w, y - 3, 4, h + 4, '#b84a3a');
-  R(x - 4, y - 3, 1, h + 4, '#d86a5a'); R(x + w, y - 3, 1, h + 4, '#d86a5a');
-  for (let k = 2; k < h; k += 5) { R(x - 2, y - 3 + k, 1, 2, '#9a3a2c'); R(x + w + 2, y - 3 + k, 1, 2, '#9a3a2c'); }
+  // v2.7: фіранки зі складками (4 тони), підхвати й ламбрекен
+  for (const fx of [x - 5, x + w]) {
+    R(fx, y - 3, 5, h + 5, '#a8402f'); R(fx, y - 3, 1, h + 5, '#e07a68'); R(fx + 1, y - 3, 1, h + 5, '#c85a48'); R(fx + 3, y - 3, 1, h + 5, '#8a3024');
+    R(fx, y + Math.floor(h * 0.6), 5, 2, '#e0b050'); R(fx, y + Math.floor(h * 0.6), 5, 1, '#f8d878');
+  }
   R(x - 6, y - 5, w + 12, 2, '#4a2c18');
+  R(x - 5, y - 3, w + 10, 3, '#b84a3a'); R(x - 5, y - 3, w + 10, 1, '#e07a68');
+  for (let k = 0; k < w + 10; k += 4) R(x - 5 + k, y, 2, 1, '#8a3024');
   if (nt < 0.6 && wt === 'clear') lights.push({ x: x + w / 2, y: y + h + 8, r: 30, c: '#fff0c0', a: 0.18 * (1 - nt) });
   // v2.5: теплий помаранчевий захід / рожевий світанок і холодне місячне світло на підлозі під вікном
   if (wt === 'clear' && AMB.golden > 0.15) lights.push({ x: x + w / 2 + 10, y: y + h + 18, r: 42, c: AMB.dawn > 0.3 ? '#ffb8b0' : '#ffaa60', a: 0.3 * AMB.golden, glow: 0.12 * AMB.golden });
@@ -1979,12 +2030,15 @@ function drawPlant(p) {
   R(x, y - 10, 12, 1, '#e0946a'); R(x + 1, y - 9, 10, 1, '#4a2c18');
   const g1 = '#3f8a3a', g2 = '#5fb04a', g3 = '#2c6a2c';
   const sway = Math.round(Math.sin(time * 1.3 + x) * 0.6);
-  if (v === 0) { // монстера
+  if (v === 0) { // монстера (v2.7: об'ємне листя — тінь, основа, світло, відблиск, прожилки)
     circ(x + 6 + sway, y - 17, 6, g3); circ(x + 3 + sway, y - 18, 4, g1); circ(x + 9 + sway, y - 16, 4, g2); R(x + 6, y - 12, 1, 3, g3);
+    circ(x + 2 + sway, y - 19, 2, g2); circ(x + 8 + sway, y - 17, 2, '#7cc860');
     R(x + 3 + sway, y - 20, 1, 3, '#7cd060'); R(x + 9 + sway, y - 18, 1, 2, '#7cd060'); R(x + 5 + sway, y - 16, 1, 1, g3);
+    R(x + 4 + sway, y - 17, 3, 1, g3); R(x + 8 + sway, y - 15, 2, 1, g3); R(x + 2 + sway, y - 21, 1, 1, '#b8f080');
   } else if (v === 1) { // фікус
-    R(x + 5, y - 20, 2, 11, '#6b4426');
+    R(x + 5, y - 20, 2, 11, '#6b4426'); R(x + 5, y - 20, 1, 11, '#8a5a34');
     circ(x + 6 + sway, y - 22, 5, g1); circ(x + 3 + sway, y - 18, 3, g2); circ(x + 9 + sway, y - 19, 3, g3); R(x + 5 + sway, y - 25, 2, 1, '#7cd060');
+    circ(x + 5 + sway, y - 23, 2, g2); R(x + 4 + sway, y - 25, 1, 1, '#b8f080'); R(x + 10 + sway, y - 18, 1, 1, '#1e4a1e'); R(x + 2 + sway, y - 17, 1, 1, '#1e4a1e');
   } else { // сансевієрія
     for (let i = 0; i < 5; i++) { const lx = x + 2 + i * 2, hgt = 8 + ((i * 7) % 6); R(lx + (i === 2 ? sway : 0), y - 10 - hgt, 2, hgt, i % 2 ? g2 : g1); R(lx, y - 10 - hgt, 1, 1, '#c8d860'); }
   }
@@ -2180,6 +2234,25 @@ const ART = {
   poster: { layer: 'static', sub: 'wall', draw: it => drawPoster(it.x, it.y, it.v || 0) },
   poster_night: { layer: 'static', sub: 'wall', draw: it => drawNightPoster(it.x, it.y) },
   wall_shelf: { layer: 'static', sub: 'wall', draw: it => drawWallShelf(it.x, it.y) },
+  // v2.7: ліва кімната + 15 нових предметів
+  cabinet: { sy: 8, still: true, draw: it => filingCabinet(it.x, it.y + 8) },
+  archive_shelf: { sy: 8, still: true, draw: it => drawArchiveShelf(it.x, it.y) },
+  armchair: { sy: 8, still: true, draw: it => drawArmchair(it.x, it.y) },
+  lamp_vintage: { sy: 6, draw: it => drawVintageLamp(it.x, it.y) },
+  mailbox: { sy: 6, draw: it => drawMailbox(it.x, it.y) },
+  hamster: { sy: 10, draw: it => drawHamster(it.x, it.y) },
+  vinyl: { sy: 10, draw: it => drawVinyl(it.x, it.y, it) },
+  printer3d: { sy: 10, draw: it => drawPrinter3D(it.x, it.y, it) },
+  retro_pc: { sy: 10, draw: it => drawRetroPC(it.x, it.y) },
+  beanbag: { sy: 6, still: true, draw: it => drawBeanbag(it.x, it.y) },
+  trophy_shelf: { sy: 10, still: true, draw: it => drawTrophyShelf(it.x, it.y) },
+  pizza_boxes: { sy: 10, still: true, draw: it => drawPizzaBoxes(it.x, it.y) },
+  espresso: { sy: 12, draw: it => drawEspresso(it.x, it.y, it) },
+  rug_cat: { layer: 'static', sub: 'flat', draw: it => rugCat(it.x, it.y) },
+  taskboard: { layer: 'wall', draw: it => drawTaskboard(it.x, it.y) },
+  window_pano: { layer: 'wall', draw: it => drawPanoWindow(it.x, it.y) },
+  string_lights: { layer: 'wall', draw: it => drawStringLights(it.x, it.y) },
+  hanging_plant: { layer: 'static', sub: 'wall', draw: it => drawHangingPlant(it.x, it.y) },
 };
 /** Афінна матриця «рідні координати → світ» для об'єкта (зсув, дзеркало, поворот на 90° навколо центру сліду). */
 function itemXf(it) {
@@ -2502,14 +2575,20 @@ function drawFireplace(x, y) { // кам'яний камін: полиця зі 
   R(x + 8, y, 24, 12, '#2a1610'); R(x + 10, y - 1, 20, 1, '#2a1610'); R(x + 8, y, 24, 2, '#1a0e0a');
   // поліна
   R(x + 11, y + 9, 18, 3, '#6a3a1e'); R(x + 11, y + 9, 18, 1, '#8a5030'); R(x + 13, y + 7, 14, 2, '#7a4626'); R(x + 28, y + 9, 2, 2, '#c8925a');
-  // живий вогонь — шари полум'я, що мерехтять
+  // v2.7: живий багатошаровий вогонь — темно-червоні «язики» позаду, помаранчевий шар, жовто-біле ядро, відірвані вогники
+  for (let i = 0; i < 10; i++) {   // задній шар: вищі темні язики, що повільно «дихають»
+    const fx = x + 10 + i * 2, hb = 5 + Math.floor((Math.sin(time * 5.3 + i * 0.9) * 0.5 + 0.5) * 4) - Math.abs(i - 4.5) * 0.5;
+    if (hb > 1) R(fx, y + 9 - hb, 2, hb, '#a8281a');
+  }
   for (let i = 0; i < 9; i++) {
     const fx = x + 11 + i * 2;
     const h = 3 + Math.floor((Math.sin(time * 9 + i * 1.7) * 0.5 + 0.5) * 5 + hash(Math.floor(time * 12) + i) * 2) - Math.abs(i - 4) * 0.4;
     if (h < 1) continue;
-    R(fx, y + 9 - h, 2, h, '#e0501a'); R(fx, y + 9 - Math.ceil(h * 0.7), 2, Math.ceil(h * 0.7), '#ff9a2a');
-    R(fx, y + 9 - Math.ceil(h * 0.35), 2, Math.ceil(h * 0.35), '#ffe070');
+    R(fx, y + 9 - h, 2, h, '#e0501a'); R(fx, y + 9 - Math.ceil(h * 0.72), 2, Math.ceil(h * 0.72), '#ff8a22');
+    R(fx, y + 9 - Math.ceil(h * 0.45), 2, Math.ceil(h * 0.45), '#ffc040'); R(fx, y + 9 - Math.ceil(h * 0.22), 2, Math.ceil(h * 0.22), '#fff2b0');
+    if (hash(Math.floor(time * 10) + i * 3) > 0.82) R(fx + (i % 2), y + 7 - h - 1 - Math.floor((time * 20 + i) % 3), 1, 1, '#ffb030');
   }
+  for (let i = 0; i < 6; i++) R(x + 12 + i * 3, y + 10, 1, 1, hash(Math.floor(time * 3) + i) > 0.5 ? '#ff6a1a' : '#ffd040');   // жарини в поліні
   R(x + 12, y + 11, 16, 1, Math.floor(time * 4) % 2 ? '#ff7a2a' : '#e0501a');
   // плита-поріг перед каміном
   R(x - 3, y + 12, 46, 3, '#8a7c6a'); R(x - 3, y + 12, 46, 1, '#a89a88');
@@ -2798,6 +2877,270 @@ function drawWallGarland(x, y) { // гірлянда: провисла нитк�
     const i = 4 + k * 7, by = y + 2 + sag(i), c = cols[k % cols.length], on = (Math.floor(time * 2.2) + k) % 3 !== 0;
     R(x + i, by, 1, 1, '#2a2a30'); R(x + i, by + 1, 2, 2, on ? c : shade(c, -0.6));
     if (on) lights.push({ x: x + i + 1, y: by + 2, r: 8, c, a: 0.4, glow: 0.35 });
+  }
+}
+// --------------------------------------------------------------------------
+//   v2.7: НОВІ МЕБЛІ — ліва кімната (шафа-тумба, архівний стелаж, крісло для читання) і +15 предметів каталогу
+//   Багатошарове затінення: 4–5 тонів на матеріал (світло зверху-ліворуч, тінь знизу-праворуч), м'які контактні тіні.
+// --------------------------------------------------------------------------
+/** 5 тонів матеріалу: [глибока тінь, тінь, основа, світло, відблиск]. */
+const tones = c => [shade(c, -0.42), shade(c, -0.2), c, shade(c, 0.2), shade(c, 0.42)];
+/** Об'ємна панель: основа з відблиском зверху, світлом ліворуч і тінню праворуч / знизу (без грубих чорних ліній). */
+function panel3(x, y, w, h, c) {
+  const t = tones(c);
+  R(x, y, w, h, t[2]); R(x, y, w, 1, t[4]); R(x, y + 1, 1, h - 1, t[3]);
+  R(x + w - 1, y + 1, 1, h - 1, t[1]); R(x + 1, y + h - 1, w - 1, 1, t[0]);
+}
+function drawArchiveShelf(x, y) { // архівний стелаж із коробками (ліва кімната)
+  const b = y + 8, keep = seedV;
+  seedV = 5100 + ((x * 7 + y) & 1023);
+  shadowE(x + 22, b, 24, 3, 0.28);
+  R(x - 1, b - 22, 46, 22, OUT); panel3(x, b - 21, 44, 21, '#7a4a26');
+  for (let r = 0; r < 2; r++) {
+    R(x + 2, b - 18 + r * 9, 40, 7, '#2e1a10'); R(x + 2, b - 18 + r * 9, 40, 1, '#1e100a');
+    for (let k = 0; k < 4; k++) {
+      const c = spick(['#c8a070', '#b89060', '#d4b080', '#bf9668']), bx = x + 3 + k * 10, by = b - 17 + r * 9;
+      panel3(bx, by, 8, 6, c); R(bx + 2, by + 2, 4, 2, '#f4f0e6'); R(bx + 2, by + 3, 3, 1, '#9a8a70');
+    }
+    R(x + 2, b - 11 + r * 9, 40, 1, '#9a6a3a');
+  }
+  seedV = keep;
+}
+function drawArmchair(x, y) { // крісло для читання: оксамит, капітоне, дерев'яні ніжки
+  const b = y + 8, t = tones('#4a7a5a');
+  shadowE(x + 8, b, 10, 2, 0.3);
+  R(x - 1, b - 22, 18, 22, OUT);
+  R(x, b - 21, 16, 10, t[2]); R(x, b - 21, 16, 1, t[4]); R(x + 1, b - 20, 14, 1, t[3]);
+  for (const px of [4, 8, 12]) { R(x + px - 1, b - 17, 1, 1, t[0]); R(x + px - 1, b - 18, 1, 1, t[3]); }
+  R(x, b - 13, 3, 12, t[1]); R(x, b - 13, 3, 1, t[3]); R(x + 13, b - 13, 3, 12, t[1]); R(x + 13, b - 13, 3, 1, t[3]); R(x + 15, b - 12, 1, 11, t[0]);
+  R(x + 3, b - 12, 10, 6, t[2]); R(x + 3, b - 12, 10, 1, t[4]); R(x + 3, b - 7, 10, 1, t[1]);
+  R(x + 3, b - 6, 10, 4, t[1]); R(x + 1, b - 2, 14, 1, t[0]);
+  R(x + 1, b - 1, 2, 1, '#3a2414'); R(x + 13, b - 1, 2, 1, '#3a2414');
+  R(x + 5, b - 14, 5, 2, '#d8c8a0'); R(x + 5, b - 14, 5, 1, '#f4ecd8');   // книжка на сидінні
+}
+function drawVintageLamp(x, y) { // вінтажний торшер: латунь, тканинний абажур із бахромою, тепле світло ввечері
+  const cx = x + 5, b = y + 6, lit = AMB.night > 0.25 || weatherNow() === 'rain' || blackoutK() > 0.3;
+  shadowE(cx, b, 6, 1, 0.3);
+  R(cx - 4, b - 2, 9, 2, '#6a4a1e'); R(cx - 4, b - 2, 9, 1, '#d8a850'); R(cx - 3, b - 3, 7, 1, '#b8862e');
+  R(cx, b - 30, 1, 28, '#b8862e'); R(cx + 1, b - 30, 1, 28, '#7a5418'); R(cx, b - 18, 2, 2, '#e8c070');
+  const sh = lit ? ['#c86a2a', '#f0a050', '#ffd08a', '#fff0c0'] : ['#7a3a22', '#a8542e', '#c87040', '#d88a58'];
+  R(cx - 6, b - 40, 14, 11, OUT);
+  R(cx - 4, b - 39, 10, 1, sh[2]); R(cx - 5, b - 38, 12, 3, sh[2]); R(cx - 5, b - 35, 12, 4, sh[1]); R(cx - 4, b - 39, 4, 1, sh[3]);
+  R(cx - 5, b - 38, 1, 7, sh[3]); R(cx + 6, b - 38, 1, 7, sh[0]);
+  for (let i = 0; i < 6; i++) R(cx - 5 + i * 2, b - 31, 1, 1 + (i % 2), '#e8c070');   // бахрома
+  if (lit) lights.push({ x: cx, y: b - 33, r: 34, c: '#ffb860', a: 0.62, glow: 0.5 }, { x: cx, y: b - 4, r: 26, c: '#ffc880', a: 0.38 });
+}
+function drawMailbox(x, y) { // поштова скринька Stardew: дерев'яний стовпчик, кругла скринька, червоний прапорець
+  const cx = x + 4, b = y + 6, up = !!(mail && mail.pending);
+  shadowE(cx, b, 6, 1, 0.32);
+  R(cx - 2, b - 13, 4, 13, OUT); R(cx - 1, b - 13, 2, 13, '#7a4a26'); R(cx - 1, b - 13, 1, 13, '#a8703f');
+  R(cx - 6, b - 21, 13, 9, OUT); R(cx - 5, b - 22, 11, 1, OUT);
+  const t = tones('#3a6ab0');
+  R(cx - 5, b - 21, 11, 8, t[2]); R(cx - 4, b - 22, 9, 1, t[3]); R(cx - 4, b - 21, 9, 1, t[4]); R(cx - 5, b - 20, 1, 6, t[3]);
+  R(cx + 5, b - 20, 1, 7, t[1]); R(cx - 5, b - 14, 11, 1, t[0]);
+  R(cx - 6, b - 20, 1, 6, '#2a4a80'); R(cx - 6, b - 18, 1, 1, '#d8b860');   // дверцята з ручкою
+  if (up) {
+    const bob = Math.round(Math.sin(time * 6) * 0.6);
+    R(cx + 6, b - 27 + bob, 1, 10, '#9aa0a8'); R(cx + 7, b - 27 + bob, 4, 3, '#e03a3a'); R(cx + 7, b - 27 + bob, 4, 1, '#ff7a6a');
+    R(cx - 3, b - 24, 6, 3, '#f4f0e6'); R(cx - 3, b - 24, 6, 1, '#ffffff'); R(cx - 1, b - 23, 2, 1, '#e05a5a');   // лист визирає
+  } else { R(cx + 6, b - 18, 1, 4, '#9aa0a8'); R(cx + 7, b - 16, 4, 2, '#b8302a'); }
+}
+const hamster = { phase: 0, speed: 0, asleep: true, n: 0 };
+/** v2.7: скільки ШІ зараз працює → швидкість хом'яка (обертів колеса за секунду); усі IDLE — спить. */
+function hamsterSpeed(n) { return n > 0 ? 1.1 + 1.5 * Math.min(n, 6) : 0; }
+function updateHamster(dt) {
+  hamster.n = robots.filter(r => !r.hidden && r.mode() === 'WORKING').length;
+  hamster.speed = hamsterSpeed(hamster.n);
+  hamster.asleep = hamster.n === 0;
+  hamster.phase = (hamster.phase + hamster.speed * dt) % 1000;
+  return hamster.speed;
+}
+function drawHamster(x, y) { // клітка з колесом: що більше ШІ працює — то швидше біжить; усі відпочивають — спить
+  const b = y + 10, cx = x + 15, cy = b - 13;
+  shadowE(x + 12, b, 14, 2, 0.28);
+  R(x - 1, b - 6, 26, 6, OUT); panel3(x, b - 5, 24, 4, '#3a8a7a');
+  R(x + 1, b - 7, 22, 2, '#ecd496'); for (let i = 0; i < 7; i++) R(x + 2 + i * 3, b - 7 + (i % 2), 2, 1, '#d4b670');
+  // колесо (обід, спиці, що обертаються)
+  for (let a = 0; a < 28; a++) { const an = a / 28 * Math.PI * 2; R(Math.round(cx + Math.cos(an) * 6), Math.round(cy + Math.sin(an) * 6), 1, 1, a < 14 ? '#f09a4a' : '#c8642a'); }
+  const rot = hamster.phase * Math.PI * 2;
+  for (let k = 0; k < 3; k++) { const an = rot + k * 2.094; line(cx, cy, cx + Math.cos(an) * 5, cy + Math.sin(an) * 5, '#d8804a'); }
+  R(cx, cy, 1, 1, '#7a3a1a'); R(cx, cy + 1, 1, b - 6 - cy - 1, '#9aa0a8');
+  const fur = '#e8a860', belly = '#fff4e0';
+  if (hamster.asleep) {   // клубочок у кутку
+    R(x + 3, b - 10, 7, 4, OUT); R(x + 3, b - 10, 6, 3, fur); R(x + 4, b - 10, 4, 1, '#f8c888'); R(x + 3, b - 8, 3, 1, belly); R(x + 8, b - 9, 1, 1, '#3a2010');
+    const ph = (time * 0.6) % 1; R(x + 9 + Math.round(ph * 3), b - 13 - Math.round(ph * 5), 2, 1, `rgba(240,240,255,${(1 - ph).toFixed(2)})`);
+  } else {                // біжить у колесі (2 кадри; швидше — частіше)
+    const fr = Math.floor(hamster.phase * 8) % 2;
+    R(cx - 3, cy + 1, 7, 4, OUT); R(cx - 3, cy + 1, 6, 3, fur); R(cx - 2, cy + 1, 4, 1, '#f8c888'); R(cx - 3, cy + 3, 3, 1, belly);
+    R(cx + 2, cy + 2, 1, 1, '#1a1010'); R(cx + 3, cy + 3, 1, 1, '#ff9aa8'); R(cx - 1, cy, 1, 1, '#f8b8a0');
+    R(cx - 2 + fr, cy + 4, 1, 1, '#c87a40'); R(cx + 1 - fr, cy + 4, 1, 1, '#c87a40');
+  }
+  // ґратки, дах, поїлка
+  for (let i = 0; i <= 8; i++) R(x + i * 3, b - 24, 1, 17, 'rgba(200,210,220,.85)');
+  R(x - 1, b - 25, 26, 1, '#d8e0e8'); R(x, b - 26, 24, 1, '#9aa6b0'); R(x + 10, b - 28, 4, 2, '#9aa6b0');
+  R(x + 2, b - 22, 3, 8, '#8ad0f0'); R(x + 2, b - 22, 1, 8, '#c8ecff'); R(x + 3, b - 14, 1, 2, '#9aa0a8');
+}
+const VINYL_TRACKS = ['Ранкова кава', 'Нічний дощ', 'Пікселі в парку'];
+function drawVinyl(x, y, it) { // програвач на тумбі + ящик із платівками; грає — платівка обертається, летять нотки
+  const b = y + 10, playing = typeof Sound.musicTrack === 'number' && Sound.musicTrack >= 0;
+  shadowE(x + 10, b, 12, 2, 0.28);
+  R(x - 1, b - 12, 22, 12, OUT); panel3(x, b - 11, 20, 11, '#8a5a30');
+  R(x + 2, b - 8, 7, 6, '#5a3418'); R(x + 11, b - 8, 7, 6, '#5a3418');
+  for (let i = 0; i < 5; i++) R(x + 3 + i, b - 8, 1, 6, ['#c0392b', '#2a6ab0', '#e0b03a', '#3a8a4a', '#8a4ab0'][i]);   // корінці платівок
+  R(x + 12, b - 7, 5, 4, '#2a1a10'); R(x + 13, b - 6, 3, 2, playing ? '#ffd060' : '#5a4030');                    // динамік
+  R(x - 1, b - 19, 22, 8, OUT); panel3(x, b - 18, 20, 7, '#c8925a');
+  const cx = x + 8, cy = b - 15;
+  R(cx - 6, cy - 2, 13, 5, '#1a1418'); R(cx - 5, cy - 3, 11, 7, '#1a1418'); R(cx - 4, cy - 2, 9, 1, '#3a3440');
+  const a = playing ? time * 6 : 0;
+  R(cx - 1, cy, 3, 1, playing ? ['#e05a5a', '#ffd84a', '#5ab0ff'][Sound.musicTrack % 3] : '#c0392b');
+  R(cx + Math.round(Math.cos(a) * 4), cy + Math.round(Math.sin(a) * 1.5), 1, 1, '#6a6470');   // відблиск, що біжить
+  R(x + 16, b - 18, 2, 2, '#9aa0a8'); line(x + 17, b - 17, cx + 3, cy, '#c8ccd4');            // тонарм
+  if (playing) lights.push({ x: x + 14, y: b - 6, r: 10, c: '#ffd060', a: 0.3, glow: 0.3 });
+}
+function drawTaskboard(x, y) { // настінна корк-дошка Kanban: «Треба / Роблю / Готово», стікери — з твого списку задач дня
+  const w = 30, h = 24;
+  R(x - 1, y - 1, w + 2, h + 2, '#4a2c18'); panel3(x, y, w, h, '#c89a5a');
+  R(x + 1, y + 1, w - 2, h - 2, '#b8864a');
+  for (let i = 0; i < 26; i++) R(x + 2 + (i * 7) % (w - 4), y + 3 + (i * 5) % (h - 5), 1, 1, i % 2 ? '#a87840' : '#d4a868');   // фактура корка
+  R(x + 10, y + 2, 1, h - 4, '#8a6034'); R(x + 20, y + 2, 1, h - 4, '#8a6034');
+  R(x + 2, y + 2, 7, 2, '#e05a5a'); R(x + 12, y + 2, 7, 2, '#e0b03a'); R(x + 22, y + 2, 6, 2, '#4ab04a');
+  const open = todo.items.filter(i => !i.done).length, done = todo.items.filter(i => i.done).length;
+  const cols = ['#ffe86a', '#ff9ec0', '#9ee0ff', '#b6f08a'];
+  for (let i = 0; i < Math.min(open, 6); i++) {
+    const col = i < 2 && open > 2 ? 1 : 0, sx = x + 2 + col * 10, sy = y + 6 + (col ? i : i - (open > 2 ? 2 : 0)) * 4;
+    const c = cols[i % 4]; R(sx, sy, 6, 3, c); R(sx, sy + 2, 6, 1, shade(c, -0.18)); R(sx + 2, sy, 1, 1, '#e03a3a');
+  }
+  for (let i = 0; i < Math.min(done, 4); i++) { const sy = y + 6 + i * 4; R(x + 22, sy, 6, 3, '#b6f08a'); R(x + 23, sy + 1, 1, 1, '#2a7a2a'); R(x + 24, sy + 2, 2, 1, '#2a7a2a'); }
+  if (!todo.items.length) { R(x + 4, y + 10, 22, 6, '#f4f0e6'); font3('+', x + 14, y + 10, (px, py) => R(px, py, 1, 1, '#8a6034')); }
+}
+function drawPrinter3D(x, y, it) { // 3D-принтер: рама, стіл, сопло ходить, фігурка росте шар за шаром, LED
+  const b = y + 10, cyc = (time / 14 + hash(nameHash(it.id))) % 1, layers = Math.floor(cyc * 9);
+  shadowE(x + 8, b, 10, 2, 0.28);
+  R(x - 1, b - 30, 18, 30, OUT); R(x, b - 29, 16, 29, '#2a2a34');
+  panel3(x, b - 29, 16, 3, '#4a4a58'); panel3(x, b - 4, 16, 4, '#3a3a46');
+  R(x + 1, b - 26, 1, 22, '#5a5a68'); R(x + 14, b - 26, 1, 22, '#5a5a68');
+  R(x + 2, b - 7, 12, 2, '#8a8a96'); R(x + 2, b - 7, 12, 1, '#c8c8d4');   // стіл
+  const fc = ['#ff7a3a', '#5ab0ff', '#7ae07a'][Math.floor(time / 14) % 3];
+  for (let l = 0; l < layers; l++) { const fw = l < 4 ? 4 : l < 7 ? 2 : 4; R(x + 8 - fw / 2, b - 8 - l, fw, 1, l % 2 ? fc : shade(fc, -0.15)); }
+  if (layers >= 8) { R(x + 6, b - 17, 1, 1, '#1a1a1a'); R(x + 9, b - 17, 1, 1, '#1a1a1a'); }   // готова фігурка — робот
+  const nx = x + 4 + Math.round((Math.sin(time * 5) * 0.5 + 0.5) * 7), ny = b - 10 - layers;
+  R(x + 1, ny - 3, 14, 1, '#9a9aa6'); R(nx - 1, ny - 4, 4, 3, '#d8d8e0'); R(nx, ny - 1, 2, 1, '#ffb060');
+  const led = cyc < 0.92 ? (Math.floor(time * 3) % 2 ? '#3aff6a' : '#1a8a3a') : '#5ad1ff';
+  R(x + 2, b - 3, 1, 1, led); R(x + 4, b - 3, 4, 1, '#5ad1ff');
+  lights.push({ x: nx + 1, y: ny, r: 7, c: '#ffb060', a: 0.3, glow: 0.25 });
+}
+function drawRetroPC(x, y) { // ретро-ПК: пузатий бежевий CRT із зеленим текстом, клавіатура, системний блок
+  const b = y + 10, t = tones('#d8ccaa');
+  shadowE(x + 12, b, 14, 2, 0.28);
+  R(x - 1, b - 8, 26, 8, OUT); panel3(x, b - 7, 24, 7, '#c8b890');   // тумба
+  R(x + 1, b - 4, 9, 1, '#a89870');
+  R(x + 2, b - 25, 16, 17, OUT); R(x + 3, b - 24, 14, 15, t[2]); R(x + 3, b - 24, 14, 1, t[4]); R(x + 3, b - 23, 1, 13, t[3]);
+  R(x + 16, b - 23, 1, 14, t[1]); R(x + 5, b - 10, 10, 1, t[0]); R(x + 7, b - 9, 6, 2, t[1]);
+  R(x + 5, b - 22, 10, 9, '#0e2a14');
+  for (let r = 0; r < 4; r++) { const len = 2 + Math.floor(hash(r + Math.floor(time * 1.5)) * 7); R(x + 6, b - 21 + r * 2, len, 1, '#5aff7a'); }
+  if (Math.floor(time * 2) % 2) R(x + 6 + 2, b - 13, 2, 1, '#9affb0');   // курсор
+  R(x + 5, b - 22, 10, 1, 'rgba(255,255,255,.12)');
+  R(x + 19, b - 18, 5, 10, OUT); panel3(x + 19, b - 18, 5, 10, '#d0c4a2'); R(x + 20, b - 16, 3, 1, '#5a5040'); R(x + 21, b - 11, 1, 1, '#ff5a3a');
+  R(x + 2, b - 7, 15, 2, '#b8aa88'); for (let i = 0; i < 7; i++) R(x + 3 + i * 2, b - 7, 1, 1, '#e8dcc0');
+  lights.push({ x: x + 10, y: b - 17, r: 16, c: '#5aff7a', a: 0.32, glow: 0.4 });
+}
+function drawBeanbag(x, y) { // крісло-мішок: м'яка «крапля» з 5 тонами й вм'ятиною
+  const b = y + 12, t = tones('#d86a4a');
+  shadowE(x + 8, b, 10, 2, 0.32);
+  circ(x + 8, b - 7, 8, OUT); circ(x + 8, b - 7, 7, t[1]); circ(x + 7, b - 8, 6, t[2]); circ(x + 6, b - 10, 3, t[3]); R(x + 4, b - 12, 2, 1, t[4]);
+  R(x + 4, b - 5, 8, 2, t[0]); R(x + 5, b - 6, 6, 1, t[1]);   // вм'ятина від сидіння
+  R(x + 1, b - 2, 14, 1, t[0]); R(x + 12, b - 11, 1, 3, t[1]);
+}
+function drawPanoWindow(x, y) { // панорамне вікно: гори з сніговими шапками, ліс, озеро, небо за часом доби
+  const w = 80, h = 40, gx = x + 4, gy = y + 4, gw = w - 8, gh = h - 10, box = { x: gx, y: gy, w: gw, h: gh };
+  const [c0, c1] = skyColors(), nt = AMB.night, dim = c => mixHex(c, '#141a30', nt * 0.75);
+  R(x, y, w, h - 4, '#5a3a22'); R(x + 1, y + 1, w - 2, h - 6, '#8a5a34'); R(x + 2, y + 2, w - 4, h - 8, '#6b4426');
+  R(gx, gy, gw, gh, c1); R(gx, gy, gw, Math.floor(gh * 0.5), c0);
+  if (nt > 0.5) for (let i = 0; i < 12; i++) Rc(gx + Math.floor(hash(i * 2.7) * gw), gy + Math.floor(hash(i * 4.1) * gh * 0.5), 1, 1, '#fff6d0', box);
+  const mtn = (base, amp, seed, col, cap) => {
+    for (let i = 0; i < gw; i++) {
+      const hh = Math.round(amp * (0.55 + 0.45 * Math.sin(i * 0.11 + seed) * Math.cos(i * 0.043 + seed * 2)));
+      Rc(gx + i, gy + base - hh, 1, gh - base + hh, col, box);
+      if (cap && hh > amp * 0.72) Rc(gx + i, gy + base - hh, 1, 2, dim('#f4f8ff'), box);
+    }
+  };
+  mtn(gh - 8, 15, 1.3, dim('#8a96b8'), true); mtn(gh - 6, 11, 4.1, dim('#5a6a8a'), true);
+  mtn(gh - 4, 6, 7.7, dim(settings.season === 'autumn' ? '#9a6a2a' : settings.season === 'winter' ? '#dfe8f2' : '#3f7a3a'), false);
+  Rc(gx, gy + gh - 4, gw, 4, dim('#6ab0d8'), box); for (let i = 0; i < 5; i++) Rc(gx + ((i * 17 + Math.floor(time * 4)) % gw), gy + gh - 3, 4, 1, dim('#c8e8ff'), box);
+  for (let i = 0; i < 2; i++) { const cx2 = gx + ((time * 2 + i * 41) % (gw + 24)) - 12; Rc(cx2, gy + 4 + i * 5, 14, 3, mixHex('#ffffff', '#4a5078', nt), box); }
+  Rc(gx + 3, gy + 2, 1, 8, 'rgba(255,255,255,.4)', box); Rc(gx + 5, gy + 2, 1, 4, 'rgba(255,255,255,.3)', box);
+  R(gx + Math.floor(gw / 3), gy, 2, gh, '#6b4426'); R(gx + Math.floor(gw * 2 / 3), gy, 2, gh, '#6b4426');
+  R(x - 3, y + h - 6, w + 6, 3, '#7a5034'); R(x - 3, y + h - 6, w + 6, 1, '#a8784a'); R(x - 3, y + h - 3, w + 6, 1, 'rgba(30,14,8,.35)');
+  if (nt < 0.6 && weatherNow() === 'clear') lights.push({ x: x + w / 2, y: y + h + 10, r: 44, c: '#fff0c0', a: 0.2 * (1 - nt) });
+}
+function drawHangingPlant(x, y) { // підвісний вазон: гачок, мотузки, теракота, ліани з листям у 4 тонах
+  const cx = x + 8;
+  R(cx - 1, y, 3, 2, '#5a5a62'); line(cx, y + 2, cx - 5, y + 12, '#c8a878'); line(cx, y + 2, cx + 5, y + 12, '#c8a878'); line(cx, y + 2, cx, y + 12, '#b89868');
+  R(cx - 6, y + 12, 13, 6, OUT); panel3(cx - 5, y + 12, 11, 5, '#c0683a'); R(cx - 4, y + 14, 9, 1, '#e8a070');
+  const lv = ['#2c6a2c', '#3f8a3a', '#5fb04a', '#8ad060'];
+  for (const [vx, len] of [[-5, 14], [-2, 10], [2, 16], [5, 11]]) {
+    for (let k = 0; k < len; k++) {
+      const px = cx + vx + Math.round(Math.sin(k * 0.7 + vx) * 1.2), py = y + 16 + k;
+      R(px, py, 1, 1, lv[0]);
+      if (k % 3 === 1) { R(px - 1, py, 2, 2, lv[1 + (k % 2)]); R(px - 1, py, 1, 1, lv[3]); }
+    }
+  }
+  circ(cx - 1, y + 12, 3, lv[1]); circ(cx + 3, y + 11, 2, lv[2]); R(cx - 2, y + 9, 1, 1, lv[3]);
+}
+function drawTrophyShelf(x, y) { // стелаж: кубки, медалі, фігурки робота й кота, грамота
+  const b = y + 10, top = b - 44;
+  shadowE(x + 14, b, 16, 2, 0.3);
+  R(x - 1, top - 1, 30, 45, OUT); panel3(x, top, 28, 44, '#7a4a26'); R(x + 2, top + 3, 24, 39, '#3a2214');
+  for (let s = 0; s < 3; s++) { const sy = top + 14 + s * 13; R(x + 2, sy, 24, 2, '#a8703f'); R(x + 2, sy, 24, 1, '#c8925a'); }
+  const gold = tones('#e0b030');
+  const cup = (cx, sy) => { R(cx - 2, sy - 7, 5, 3, gold[2]); R(cx - 2, sy - 7, 5, 1, gold[4]); R(cx - 3, sy - 6, 1, 2, gold[1]); R(cx + 3, sy - 6, 1, 2, gold[1]); R(cx, sy - 4, 1, 2, gold[1]); R(cx - 1, sy - 2, 3, 2, gold[0]); };
+  cup(x + 7, top + 14); cup(x + 20, top + 14);
+  R(x + 12, top + 6, 4, 6, '#f4f0e6'); R(x + 13, top + 8, 2, 1, '#c0392b');   // грамота
+  R(x + 5, top + 20, 4, 6, '#8a96a0'); R(x + 5, top + 20, 4, 1, '#c8d0d8'); R(x + 6, top + 22, 1, 1, '#3aff6a'); R(x + 8, top + 22, 1, 1, '#3aff6a');   // робот
+  R(x + 16, top + 22, 5, 4, '#e8823a'); R(x + 16, top + 21, 1, 1, '#e8823a'); R(x + 20, top + 21, 1, 1, '#e8823a'); R(x + 17, top + 23, 1, 1, '#1a1010');   // кіт
+  for (const [mx, mc] of [[6, '#e0b030'], [12, '#c8ccd4'], [18, '#c87a3a']]) { R(x + mx, top + 30, 1, 3, '#3a6ab0'); circ(x + mx, top + 35, 2, mc); R(x + mx - 1, top + 34, 1, 1, '#fff4c0'); }
+}
+function drawPizzaBoxes(x, y) { // стопка коробок від піци (верхня — відкрита, з останнім шматочком)
+  const b = y + 10;
+  shadowE(x + 7, b, 9, 2, 0.3);
+  for (let i = 0; i < 4; i++) { const by = b - 4 - i * 3, ox = (i % 2) - 1; R(x + ox - 1, by - 1, 16, 5, OUT); panel3(x + ox, by, 14, 3, '#d8b880'); R(x + ox + 4, by + 1, 6, 1, '#c0392b'); }
+  R(x, b - 21, 14, 7, OUT); panel3(x + 1, b - 20, 12, 5, '#e8c890');
+  R(x + 3, b - 19, 5, 3, '#f0c040'); R(x + 3, b - 19, 5, 1, '#ffd870'); R(x + 4, b - 18, 1, 1, '#c0392b'); R(x + 6, b - 18, 1, 1, '#c0392b');
+}
+function rugCat(x, y) { // килим-кіт: голова з вухами, мордочка, вуса, смугастий хвіст, бахрома
+  const t = tones('#e8823a'), cx = x + 20, cy = y + 16;
+  for (let dy = -12; dy <= 12; dy++) { const w = Math.round(17 * Math.sqrt(1 - (dy / 13) ** 2)); R(cx - w, cy + dy, w * 2, 1, t[1]); if (w > 2) R(cx - w + 1, cy + dy, w * 2 - 2, 1, t[2]); }
+  for (const s of [-1, 1]) { for (let k = 0; k < 7; k++) R(cx + s * (9 + k * 0.6) - (s < 0 ? 0 : 1), cy - 12 - k + Math.abs(k - 3), 2, 1, t[2]); R(cx + s * 10 - (s < 0 ? 0 : 1), cy - 15, 2, 2, '#ffb0b8'); }
+  for (let i = 0; i < 3; i++) R(cx - 9 + i * 8, cy - 10, 3, 1, t[0]);   // смужки на чолі
+  R(cx - 7, cy - 3, 3, 3, '#3a2a10'); R(cx + 5, cy - 3, 3, 3, '#3a2a10'); R(cx - 6, cy - 3, 1, 1, '#ffffff'); R(cx + 6, cy - 3, 1, 1, '#ffffff');
+  R(cx - 1, cy + 2, 3, 2, '#ff9ab0'); R(cx - 3, cy + 5, 7, 1, t[0]);
+  for (const s of [-1, 1]) for (let k = 0; k < 3; k++) R(cx + s * 6 + (s < 0 ? -7 : 0), cy + 2 + k * 2, 7, 1, '#fff4e0');
+  for (let k = 0; k < 12; k++) R(cx + 16 + k, cy + 6 - Math.round(Math.sin(k * 0.45) * 5), 3, 2, k % 3 === 0 ? t[0] : t[2]);
+  for (let px = cx - 14; px <= cx + 14; px += 2) R(px, cy + 13, 1, 2, '#efe0b8');
+}
+function drawEspresso(x, y, it) { // еспресо-станція: стійка, хромована машина з манометром, кавомолка, ряд кружок
+  const b = y + 12, brewing = (itemAnim.get(it.id) || 0) > time;
+  shadowE(x + 15, b, 17, 2, 0.3);
+  R(x - 1, b - 13, 32, 13, OUT); panel3(x, b - 12, 30, 12, '#6a4a32'); R(x, b - 14, 30, 3, '#d8d0c4'); R(x, b - 14, 30, 1, '#f4f0ea');
+  for (let i = 0; i < 3; i++) R(x + 2 + i * 10, b - 9, 8, 7, '#5a3e2a');
+  const ch = tones('#b8c0c8');
+  R(x + 2, b - 28, 16, 14, OUT); R(x + 3, b - 27, 14, 13, ch[2]); R(x + 3, b - 27, 14, 1, ch[4]); R(x + 3, b - 26, 1, 12, ch[3]); R(x + 16, b - 26, 1, 12, ch[1]);
+  circ(x + 10, b - 23, 2, '#f4f0e6'); R(x + 10, b - 24, 1, 2, '#c0392b');
+  R(x + 5, b - 17, 10, 2, '#3a3a42'); R(x + 7, b - 15, 2, 1, '#2a2a30'); R(x + 11, b - 15, 2, 1, '#2a2a30');
+  if (brewing) { R(x + 8, b - 15, 1, 1, '#5a3018'); steam(x + 9, b - 30, 4, 1); }
+  R(x + 20, b - 24, 6, 10, OUT); R(x + 21, b - 23, 4, 4, '#a8d0e0'); R(x + 21, b - 21, 4, 2, '#5a3018'); panel3(x + 21, b - 19, 4, 5, '#3a3a42');
+  for (let i = 0; i < 4; i++) { const c = ['#e05a5a', '#f4f0e6', '#5ab0ff', '#e0b03a'][i]; R(x + 4 + i * 6, b - 3, 4, 3, c); R(x + 4 + i * 6, b - 3, 4, 1, shade(c, 0.3)); R(x + 8 + i * 6, b - 2, 1, 1, c); }
+}
+function drawStringLights(x, y) { // гірлянда з теплих лампочок-крапельок: м'яке «дихання», вночі — сильне сяйво
+  const w = 64, sag = i => Math.round(Math.sin(i / w * Math.PI) * 5);
+  for (let i = 0; i < w; i++) R(x + i, y + 1 + sag(i), 1, 1, '#3a2a1a');
+  R(x, y, 2, 2, '#8a6a3a'); R(x + w - 2, y, 2, 2, '#8a6a3a');
+  const night = 0.4 + 0.6 * AMB.night;
+  for (let k = 0; k < 9; k++) {
+    const i = 3 + k * 7, by = y + 2 + sag(i), br = 0.75 + 0.25 * Math.sin(time * 1.7 + k * 1.3);
+    const c = mixHex('#ffb050', '#fff0b0', br);
+    R(x + i, by, 1, 1, '#5a4a2a'); R(x + i - 1, by + 1, 3, 2, c); R(x + i, by + 3, 1, 1, shade(c, -0.15)); R(x + i - 1, by + 1, 1, 1, '#fffbe8');
+    lights.push({ x: x + i, y: by + 2, r: 10, c: '#ffc070', a: 0.42 * br * night, glow: 0.45 * night });
   }
 }
 /** Двері лаунжу: скляні в дерев'яній рамі, відчинені всередину лаунжу (y-сортування з персонажами). */
@@ -3514,10 +3857,24 @@ function raidFocus() {
   if (ph === 'escape' || ph === 'meek') return z.r.x;
   return null;
 }
+/** v2.7: камера стежить за персонажем (подвійний клік); ручний рух камери або клік по порожньому — відкріплює. */
+function camFollow(r) {
+  if (!r || !robots.includes(r)) return null;
+  cam.mode = 'follow'; cam.follow = r; cam.goal = null;
+  officeNote(`🎥 Камера стежить за ${r.name} — клік по порожньому місцю або рух камери відкріплює`);
+  return cam.mode;
+}
+function camUnfollow() {
+  if (cam.mode !== 'follow') return false;
+  cam.mode = 'user'; cam.follow = null; cam.goal = null;
+  return true;
+}
 function updateCamera(dt) {
   if (cam.mode === 'raid' && !raid) cam.mode = 'home';
+  if (cam.mode === 'follow' && (!cam.follow || !robots.includes(cam.follow))) { cam.mode = 'home'; cam.follow = null; }
   let target = null;
   if (cam.mode === 'home') target = homeCamX();
+  else if (cam.mode === 'follow') target = cam.follow.x - freeViewW() / 2;
   else if (cam.mode === 'raid') { const f = raidFocus(); target = f == null ? homeCamX() : f - freeViewW() / 2; }
   else if (cam.goal != null) target = cam.goal;
   if (target != null) {
@@ -3531,7 +3888,7 @@ function updateCamera(dt) {
 }
 /** Панорамування користувачем (світові одиниці). */
 function panCamera(dx) {
-  cam.mode = 'user'; cam.goal = null;
+  cam.mode = 'user'; cam.goal = null; cam.follow = null;   // v2.7: ручний рух відкріплює стеження
   cam.x = camClamp(cam.x + dx);
   applyCam();
   return cam.x;
@@ -3617,21 +3974,24 @@ function drawStatusTag(x, y, text, color) {
   sctx.fillStyle = color; sctx.textAlign = 'left'; sctx.textBaseline = 'middle';
   sctx.fillText(text + dots, bx + (bw - tw) / 2, by + bh / 2);
 }
+const SIGN_TEXT = 'AI OFFICE';
+/** v2.7: вивіска — один суцільний рядок (раніше «вигоряла» перша F і читалося «AI O FICE»), вписаний у табличку,
+ *  з м'якою «пульсацією» неону всього напису замість зникання окремої літери. Повертає текст (для тестів). */
 function drawSignText() {
-  const fs = Math.round(12 * S), text = 'AI OFFICE';
+  let fs = Math.max(8, Math.round(12 * S));
+  sctx.save();
   sctx.font = `bold ${fs}px ${FONT}`;
-  const total = sctx.measureText(text).width;
-  let x = sx(240) - total / 2;
-  const y = sy(20) + S * 0.5, bad = hash(Math.floor(time * 7)) < 0.07;
-  sctx.save(); sctx.textBaseline = 'middle'; sctx.textAlign = 'left';
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i], w = sctx.measureText(ch).width, dim = bad && i === 4;
-    sctx.shadowColor = '#ff9a3c'; sctx.shadowBlur = dim ? 0 : 5 * S;
-    sctx.fillStyle = dim ? '#5a3a2a' : '#ffcf5a'; sctx.fillText(ch, x, y);
-    if (!dim) { sctx.shadowBlur = 0; sctx.fillStyle = 'rgba(255,250,220,.6)'; sctx.fillText(ch, x, y); }
-    x += w;
-  }
+  const maxW = 98 * S, w = sctx.measureText(SIGN_TEXT).width;
+  if (w > maxW) { fs = Math.max(8, Math.floor(fs * maxW / w)); sctx.font = `bold ${fs}px ${FONT}`; }
+  const x = Math.round(sx(240)), y = Math.round(sy(20) + S * 0.5);
+  const pulse = 0.82 + 0.18 * (0.5 + 0.5 * Math.sin(time * 2.2)) - (hash(Math.floor(time * 7)) < 0.04 ? 0.18 : 0);
+  sctx.textBaseline = 'middle'; sctx.textAlign = 'center';
+  sctx.shadowColor = '#ff9a3c'; sctx.shadowBlur = 6 * S * pulse;
+  sctx.fillStyle = '#ffcf5a'; sctx.fillText(SIGN_TEXT, x, y);
+  sctx.shadowBlur = 2 * S; sctx.fillText(SIGN_TEXT, x, y);
+  sctx.shadowBlur = 0; sctx.fillStyle = `rgba(255,250,225,${(0.5 * pulse).toFixed(3)})`; sctx.fillText(SIGN_TEXT, x, y);
   sctx.restore();
+  return SIGN_TEXT;
 }
 
 // ==========================================================================
@@ -3648,6 +4008,10 @@ const EMOTE_ICONS = {           // 7×6, кольори: R/W/Y/G/B/K
   fish: ['.......', '.OO..O.', 'OOWOOO.', 'OOOOOO.', '.OO..O.', '.......'],
   warm: ['...R...', '..RYR..', '.RYYYR.', '.RYWYR.', '..RYR..', '...R...'],
   alarm: ['.R...R.', '.R...R.', '.R...R.', '.R...R.', '.......', '.R...R.'],
+  // v2.7: нотка (вініл), позіх (втома), кава
+  note: ['...KK..', '...K.K.', '...K...', '.KKK...', 'KKKK...', '.KK....'],
+  yawn: ['.YYYYY.', 'YKKYKKY', 'YYYYYYY', 'YY.K.YY', 'YYKKKYY', '.YYYYY.'],
+  coffee: ['..W.W..', '.W.W...', 'BBBBBB.', 'BWWWWBB', 'BWWWWB.', '.BBBB..'],
 };
 const EMOTE_COLORS = { R: '#e8445a', W: '#fff8f0', Y: '#ffd24a', G: '#8a8a9a', B: '#6ab8f0', K: '#5a3a20', O: '#ff9a3a' };
 const REACT_DUR = { wave: 1.8, jump: 1.6, emote: 2.0 };
@@ -3705,18 +4069,22 @@ function hitTest(wx, wy) {
 }
 function interactAt(wx, wy) {
   const h = hitTest(wx, wy);
-  if (!h) return null;
+  if (!h) { const it = itemAt(wx, wy); return it ? useItem(it) : null; }   // v2.7: вініл, Kanban, пошта, хом'як
   if (h.kind === 'cat') petCat(); else if (!pokeRobot(h.r)) return null;
   return h.kind;
 }
-screenCv.addEventListener('click', e => { if (edit.on || cam.dragged) return; const p = toWorld(e.clientX, e.clientY); interactAt(p.x, p.y); });   // v2.6: не після перетягування камери
+screenCv.addEventListener('click', e => {   // v2.6: не після перетягування камери
+  if (edit.on || cam.dragged) return;
+  const p = toWorld(e.clientX, e.clientY);
+  if (!interactAt(p.x, p.y) && cam.mode === 'follow') camUnfollow();   // v2.7: клік по порожньому — відкріпити камеру
+});
 screenCv.addEventListener('mousemove', e => {
   const p = toWorld(e.clientX, e.clientY);
   let cur;
   if (edit.on) {   // v2.5: редактор планування — кліки по персонажах і коту вимкнені
     editMove(p);
     cur = edit.place ? 'copy' : edit.drag && edit.drag.moved ? 'grabbing' : editPick(p.x, p.y) ? 'grab' : '';
-  } else cur = cam.drag && cam.drag.moved ? 'grabbing' : hitTest(p.x, p.y) ? 'pointer' : '';
+  } else cur = cam.drag && cam.drag.moved ? 'grabbing' : hitTest(p.x, p.y) || itemAt(p.x, p.y) ? 'pointer' : '';
   if (screenCv.style.cursor !== cur) screenCv.style.cursor = cur;
 });
 screenCv.addEventListener('mouseleave', () => { screenCv.style.cursor = ''; edit.hover = null; });
@@ -3981,7 +4349,7 @@ function unlocksFor(to, from = to - 1) {
 function handleLevelEvent(ev) {
   if (!ev || !ev.levelUp) return false;
   const L = ev.levelUp;
-  Object.assign(levelToast, { t: 0, level: L.to, name: L.name, unlocks: unlocksFor(L.to, L.from) });
+  Object.assign(levelToast, { t: 0, dur: 6, level: L.to, name: L.name, unlocks: unlocksFor(L.to, L.from), title: null, body: null });
   Sound.play('fanfare');
   confetti();
   officeNote(`⭐ Новий рівень ${L.to}: ${L.name}!`);
@@ -4024,7 +4392,7 @@ function updateXP(dt) {
 let progSyncing = false;
 /** База XP з історії (GET /api/stats → all_time): раз на хвилину, поки трекер на зв'язку. */
 async function syncProgress(data) {
-  if (data) { handleLevelEvent(Prog.syncStats(data)); refreshLevel(); return true; }
+  if (data) { updateMVP(data); handleLevelEvent(Prog.syncStats(data)); refreshLevel(); return true; }
   if (!backend.online || progSyncing) return false;
   progSyncing = true;
   try {
@@ -4032,7 +4400,7 @@ async function syncProgress(data) {
     const res = await fetch(API_BASE + '/api/stats', { cache: 'no-store', signal: ctl.signal });
     clearTimeout(to);
     const j = await res.json();
-    if (res.ok && j.ok) { handleLevelEvent(Prog.syncStats(j)); refreshLevel(); return true; }
+    if (res.ok && j.ok) { updateMVP(j); handleLevelEvent(Prog.syncStats(j)); refreshLevel(); return true; }
   } catch { /* наступна спроба — за хвилину */ } finally { progSyncing = false; }
   return false;
 }
@@ -4069,7 +4437,7 @@ function drawLevelToast() {
   const fs = Math.max(12, Math.round(6 * S)), fs2 = Math.max(10, Math.round(4 * S)), u = Math.max(2, Math.round(S * 0.8));
   sctx.save(); sctx.globalAlpha = clamp(a, 0, 1);
   sctx.font = `bold ${fs}px ${FONT}`;
-  const t1 = `⭐ РІВЕНЬ ${L.level} · ${L.name}`, t2 = L.unlocks ? 'Відкрито: ' + L.unlocks : 'Офіс росте!';
+  const t1 = L.title || `⭐ РІВЕНЬ ${L.level} · ${L.name}`, t2 = L.title ? L.body || '' : L.unlocks ? 'Відкрито: ' + L.unlocks : 'Офіс росте!';
   const w1 = sctx.measureText(t1).width; sctx.font = `${fs2}px ${FONT}`;
   const lines = wrap(t2, Math.max(w1, screenCv.width * 0.4));
   const w2 = Math.max(...lines.map(l => sctx.measureText(l).width));
@@ -4139,8 +4507,10 @@ function update(dt) {
   updateReactions(dt);
   updateEvents(dt);
   updateFurnitureFx(dt);   // v2.6: іскри каміна й аркади
+  updateHamster(dt); updateMail(dt); updateMusicNotes(dt);   // v2.7
   updateParticles(dt);
   updateXP(dt);            // v2.6: «живий» XP і спливаючі «+XP»
+  updateCamKeys(dt);       // v2.7: A / D у редакторі — плавна панорама
   updateCamera(dt);        // v2.6: панорамування / слідування за сценкою
   // v2.4: ембієнт — клавіші персонажів, що друкують за столом, і шум дощу / зливи (v2.6: + потріскування каміна)
   Sound.tick(dt, {
@@ -4185,7 +4555,7 @@ function render() {
   drawParticles();
 
   lightingPass();
-  drawEditorOverlay();   // v2.5: сітка й привид редактора (поверх освітлення)
+  if (!snapClean) drawEditorOverlay();   // v2.5: сітка й привид редактора (поверх освітлення; v2.7: не на знімку)
 
   // на екран: цілочисельне масштабування без згладжування + віньєтка
   sctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -4216,7 +4586,9 @@ function drawOverlays() {
   drawCatHeart();
   const vis = robots.filter(r => !r.hidden).sort((a, b) => a.y - b.y);
   for (const r of vis) {
+    const crown = mvp.key === r.key;   // v2.7: корона «MVP дня»
     if (r.atDesk && !r.busy) { // за столом: табличка і статус під кріслом, щоб не закривати монітор
+      if (crown) drawCrown(r.x, r.y - 15);
       const lh = labelHeight(), top = r.y + 5;
       drawNeonLabel(r.x, top + lh, r.name, r.neon);
       drawStatusTag(r.x, top + lh + 1 + tagHeight(), WORK_STATUSES[r.statusIdx], r.neon);
@@ -4224,7 +4596,8 @@ function drawOverlays() {
       emoteFor(r, r.y - 19 - (animOf(r) === 'think' ? 12 : 0));
       continue;
     }
-    const headTop = r.y - (r.pose === 'sit' || r.pose === 'sleep' ? 15 : 18) - 3 - reactHop(r.react);
+    let headTop = r.y - (r.pose === 'sit' || r.pose === 'sleep' ? 15 : 18) - 3 - reactHop(r.react);
+    if (crown) { drawCrown(r.x, headTop + 3); headTop -= 5; }
     const lh = drawNeonLabel(r.x, headTop, r.name, r.neon);
     if (r.bubble) drawBubble(r.x, headTop - lh - 1, r.bubble.text);
     if (r.pose === 'sleep' && !r.busy) drawSleepZ(r);
@@ -4440,12 +4813,14 @@ function buildAgentRows() {
         <span class="ai-ses" title="Активні сесії / усі сесії"></span>
       </div>
       <div class="info"></div>
-      <div class="afoot"><button class="btn fire" title="Звільнити — приїде бусик ТЦК">🚐 Звільнити</button></div>
+      <div class="afoot"><button class="btn rst" title="Скинути завислу сесію: закрити поточне завдання за останньою реальною подією (якщо таймер «завис»)">⟲ Скинути сесію</button>
+        <button class="btn fire" title="Звільнити — приїде бусик ТЦК">🚐 Звільнити</button></div>
     </div>`).join('');
   for (const el of box.querySelectorAll('.agent')) {
     const r = robots.find(o => o.name === el.dataset.name);
     for (const b of el.querySelectorAll('.mode .btn')) b.onclick = () => { r.manual = b.dataset.m; refreshPanel(); };
     el.querySelector('.fire').onclick = () => { requestRaid(r); refreshPanel(); };
+    el.querySelector('.rst').onclick = () => { resetSession(r); refreshPanel(); };   // v2.7
     const rm = el.querySelector('.rm'); if (rm) rm.onclick = () => removeRobot(r);
   }
   $('#addAgent').disabled = robots.length >= MAX_AGENTS;
@@ -4483,6 +4858,11 @@ function refreshPanel() {
     conf.title = 'Джерело: ' + v.source + (v.exact === null ? '' : v.exact ? ' (точне)' : ' (приблизне)');
     const info = el.querySelector('.info');
     info.textContent = v.note; info.title = v.note;
+    const rb = el.querySelector('.rst');   // v2.7: «Скинути завислу сесію» — лише коли є що скидати
+    const armed = r.resetArm && Date.now() - r.resetArm < 4000;
+    rb.disabled = !backend.online || !(r.ai && (r.ai.working || r.ai.active_sessions > 0));
+    rb.textContent = armed ? '⟲ Точно? Ще раз' : '⟲ Скинути сесію';
+    rb.classList.toggle('on', !!armed);
     const fb = el.querySelector('.fire'), rm = el.querySelector('.rm');
     fb.disabled = cd !== null;
     fb.textContent = raidButtonText(r, cd);   // v2.6: етапи сценки з Воєнкоматом
@@ -4561,6 +4941,48 @@ $('#addAgent').onclick = () => {
   buildAgentRows();
 };
 $('#newName').addEventListener('keydown', e => { if (e.key === 'Enter') $('#addAgent').click(); });
+
+/** v2.7: «Скинути завислу сесію» (POST /api/reset): перший клік — підтвердження, другий (протягом 4 с) — скидання. */
+async function resetSession(r, confirmed = false) {
+  if (!r) return null;
+  if (!confirmed && !(r.resetArm && Date.now() - r.resetArm < 4000)) {
+    r.resetArm = Date.now();
+    officeNote(`${r.name}: клацніть «Точно?» ще раз, щоб закрити завдання за останньою реальною подією`);
+    return 'armed';
+  }
+  r.resetArm = 0;
+  if (!backend.online) { officeNote('Трекер офлайн — скидати нічого', true); return null; }
+  try {
+    const res = await fetch(API_BASE + '/api/reset', { method: 'POST', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agent: r.key }) });
+    const j = await res.json();
+    if (!res.ok || !j.ok) throw new Error(j.error || 'HTTP ' + res.status);
+    officeNote(`⟲ ${r.name}: сесію скинуто (закрито завдань: ${j.closed})`);
+    return j;
+  } catch (e) {
+    officeNote('Не вдалося скинути сесію: ' + (e && e.message || e), true);
+    return null;
+  }
+}
+
+/** v2.7: «📷 Знімок офісу» — чистий PNG сцени (без бічної панелі й сітки редактора). */
+let snapClean = false;
+function snapshotOffice() {
+  const name = `ai-office_${statsStamp()}.png`;
+  snapClean = true;
+  try { render(); } catch (e) { console.error(e); } finally { snapClean = false; }
+  const done = blob => {
+    if (!blob) { officeNote('Не вдалося зберегти знімок', true); return; }
+    const url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    officeNote('📷 Знімок збережено: ' + name);
+    Sound.play('ui');
+  };
+  if (typeof screenCv.toBlob === 'function') screenCv.toBlob(done, 'image/png'); else done(null);
+  return name;
+}
+$('#snapBtn').onclick = () => snapshotOffice();
 
 // ==========================================================================
 //   СТАТИСТИКА (v2.2) — вікно «Журнал офісу» за даними GET /api/stats
@@ -4728,6 +5150,221 @@ $('#statsCsv').onclick = () => statsUI.data && downloadText(`ai-office-stats_${s
 window.addEventListener('keydown', e => { if (e.key === 'Escape' && statsUI.open) closeStats(); });
 
 // ==========================================================================
+//   v2.7: ЖИВІ ДЕТАЛІ — пошта, дошка завдань, вініл, корона MVP, втома, клік по меблях
+// ==========================================================================
+// ---------- поштова скринька: лист із бонусом +XP, жартом або колекційним сувеніром ----------
+const MAIL_KEY = 'ai-office-mail';
+const MAIL_JOKES = [
+  'Шановний офісе! Ваш кіт подав заявку на посаду тимлід. Розглянемо після обіду. — HR',
+  'Нагадування: «працює на моїй машині» — не аргумент на code review.',
+  'Лист від GPU: «Я втомився. Дайте мені вихідний і трохи термопасти».',
+  'Рецепт продуктивності: 1 кава, 2 тести, 0 мітингів.',
+  'Клієнт пише: «Можна те саме, але інакше?» Відповідь: «Звісно».',
+  'Офіційно: стікер «Не чіпати — працює» визнано архітектурним патерном.',
+];
+const MAIL_SOUVENIRS = ['🎟 Квиток на ШІ-конференцію', '🧸 Плюшевий робот', '🪐 Значок «Хмарні обчислення»', '🍀 Щасливий конденсатор',
+  '📼 Касета з lo-fi', '🧲 Магніт «main не чіпати»', '🎖 Медаль «0 багів за день»', '🗝 Ключ від серверної', '🌵 Мінікактус-тестувальник',
+  '🖋 Перо «Чистий код»', '🦆 Гумова качечка для дебагу', '🍪 Печиво з передбаченням'];
+const mail = { pending: null, nextT: rand(90, 240), opened: 0, souvenirs: [] };
+try { const o = JSON.parse(localStorage.getItem(MAIL_KEY) || 'null'); if (o && Array.isArray(o.souvenirs)) mail.souvenirs = o.souvenirs.filter(s => MAIL_SOUVENIRS.includes(s)); } catch { /* ignore */ }
+const mailboxItem = () => layout.items.find(it => it.type === 'mailbox') || null;
+function updateMail(dt) {
+  if (mail.pending || !mailboxItem()) return false;
+  if ((mail.nextT -= dt) > 0) return false;
+  deliverMail();
+  return true;
+}
+/** Новий лист у скриньці (прапорець піднімається). kind — 'xp' | 'joke' | 'souvenir' (для тестів). */
+function deliverMail(kind) {
+  const k = kind || pick(['xp', 'xp', 'joke', 'souvenir']);
+  mail.pending = { kind: k, at: time };
+  Sound.play('notify');
+  officeNote('📬 У поштовій скриньці лист! Клацніть по скриньці біля входу');
+  return mail.pending;
+}
+/** Відкрити лист (клік по скриньці): нарахувати бонус / показати жарт / додати сувенір у колекцію. */
+function openMail() {
+  const m = mail.pending;
+  if (!m) { officeNote('📭 Пошти поки немає — листоноша заходить кожні кілька хвилин'); return null; }
+  mail.pending = null; mail.nextT = rand(240, 600); mail.opened++;
+  let title = '📬 Лист', body = '';
+  if (m.kind === 'xp') {
+    const n = randi(10, 30); m.xp = n;
+    const ev = Prog.add(n); handleLevelEvent(ev); refreshLevel();
+    const mb = mailboxItem(); if (mb) xpPops.push({ x: mb.x + 4, y: mb.y - 22, n, t: 0, dur: 1.7 });
+    title = '📬 Лист від вдячного клієнта'; body = `Бонус: +${n} XP для всього офісу!`;
+  } else if (m.kind === 'joke') {
+    title = '📬 Лист-жарт'; body = pick(MAIL_JOKES);
+  } else {
+    const fresh = MAIL_SOUVENIRS.filter(s => !mail.souvenirs.includes(s));
+    const s = fresh.length ? pick(fresh) : pick(MAIL_SOUVENIRS);
+    if (!mail.souvenirs.includes(s)) mail.souvenirs.push(s);
+    try { localStorage.setItem(MAIL_KEY, JSON.stringify({ souvenirs: mail.souvenirs })); } catch { /* ignore */ }
+    m.souvenir = s;
+    title = '📬 Посилка з сувеніром'; body = `${s} — у колекції ${mail.souvenirs.length} / ${MAIL_SOUVENIRS.length}`;
+  }
+  showToast(title, body);
+  officeNote(`${title}: ${body}`);
+  Sound.play('chime', { gesture: true });
+  return m;
+}
+/** Табличка-сповіщення вгорі екрана (та сама, що й «новий рівень»). */
+function showToast(title, body, dur = 6) {
+  Object.assign(levelToast, { t: 0, dur, title, body });
+  return levelToast;
+}
+
+// ---------- дошка завдань Kanban: локальний список задач на день ----------
+const TODO_KEY = 'ai-office-todo', TODO_MAX = 30;
+const TODO_CHEERS = ['Ура, ще одна задача!', 'Так тримати!', 'Галочка — найкращий звук!', 'Продуктивно!', 'Ми команда!'];
+const dayKey = (d = new Date()) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+const cleanTodo = v => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) : '');
+/** Чиста функція: збережений стан → список на сьогодні (новий день — виконані задачі прибираються, невиконані лишаються). */
+function normalizeTodo(o, day = dayKey()) {
+  let items = Array.isArray(o && o.items) ? o.items : [];
+  items = items.slice(0, TODO_MAX).map((i, k) => ({ id: String((i && i.id) || 't' + k).replace(/[^\w-]/g, '').slice(0, 16) || 't' + k,
+    text: cleanTodo(i && i.text), done: !!(i && i.done) })).filter(i => i.text);
+  const same = !!o && o.day === day;
+  if (!same) items = items.filter(i => !i.done);
+  return { day, items, doneToday: same ? Math.max(0, Number(o.doneToday) || 0) : 0 };
+}
+let todo = (() => { try { return normalizeTodo(JSON.parse(localStorage.getItem(TODO_KEY) || 'null')); } catch { return normalizeTodo(null); } })();
+function saveTodo() { try { localStorage.setItem(TODO_KEY, JSON.stringify(todo)); } catch { /* ignore */ } }
+function todoFresh() { if (todo.day !== dayKey()) { todo = normalizeTodo(todo); saveTodo(); } return todo; }
+function todoAdd(text) {
+  todoFresh();
+  const t = cleanTodo(text);
+  if (!t || todo.items.length >= TODO_MAX) return null;
+  let id; do id = 't' + Math.random().toString(36).slice(2, 8); while (todo.items.some(i => i.id === id));
+  const it = { id, text: t, done: false };
+  todo.items.push(it); saveTodo(); renderTodo();
+  return it;
+}
+/** Позначити «Виконано» (або зняти позначку). Виконання — піксельне конфеті й радість ШІ. */
+function todoToggle(id) {
+  todoFresh();
+  const it = todo.items.find(i => i.id === id);
+  if (!it) return null;
+  it.done = !it.done;
+  if (it.done) { todo.doneToday++; celebrateTask(it); }
+  saveTodo(); renderTodo();
+  return it.done;
+}
+function todoRemove(id) {
+  const n = todo.items.length;
+  todo.items = todo.items.filter(i => i.id !== id);
+  saveTodo(); renderTodo();
+  return todo.items.length < n;
+}
+/** Радість офісу: конфеті над дошкою, вільні ШІ підстрибують зі смайлом і вітають. */
+function celebrateTask(it) {
+  const board = layout.items.find(o => o.type === 'taskboard');
+  const bx = board ? board.x + 15 : (VX0 + VX1) / 2, by = board ? board.y + 10 : 40;
+  const cols = ['#ff5a7a', '#ffd84a', '#5ad1ff', '#7aff8a', '#c08aff', '#ff9a3a'];
+  for (let i = 0; i < 46; i++) particles.push({ k: 'confetti', x: bx + rand(-16, 16), y: by + rand(-4, 8), vx: rand(-26, 26), vy: rand(-30, 4), life: 0, max: rand(1.8, 3), ph: rand(0, 6), c: pick(cols) });
+  let cheered = 0;
+  for (const r of robots) {
+    if (r.hidden || r.busy) continue;
+    r.react = { kind: 'jump', emote: 'smile', t: 0, dur: REACT_DUR.jump };
+    if (cheered++ < 2 && !r.bubble) r.say(pick(TODO_CHEERS), 2.4);
+  }
+  Sound.play('chime', { gesture: true });
+  officeNote(`✔ Виконано: «${it.text}» — офіс радіє!`);
+  return cheered;
+}
+function renderTodo() {
+  const list = $('#todoList');
+  if (!list) return;
+  const html = todo.items.length ? todo.items.map(i => `<div class="td-item${i.done ? ' done' : ''}" data-id="${esc(i.id)}">
+      <input type="checkbox"${i.done ? ' checked' : ''} title="Виконано"><span>${esc(i.text)}</span>
+      <button class="btn rm" title="Прибрати задачу">×</button></div>`).join('')
+    : '<div class="onote">Список порожній — додайте першу задачу на сьогодні.</div>';
+  setHTML(list, html);
+  for (const el of list.querySelectorAll('.td-item')) {
+    const id = el.dataset.id;
+    el.querySelector('input').onchange = () => todoToggle(id);
+    el.querySelector('.rm').onclick = () => todoRemove(id);
+  }
+  const open = todo.items.filter(i => !i.done).length;
+  $('#todoNote').textContent = `Сьогодні виконано: ${todo.doneToday} · залишилось: ${open} · зберігається лише на цьому ПК`;
+}
+const todoUI = { open: false };
+function openTodo() { todoFresh(); todoUI.open = true; $('#todoModal').classList.remove('hidden'); renderTodo(); return true; }
+function closeTodo() { todoUI.open = false; $('#todoModal').classList.add('hidden'); }
+$('#todoBtn').onclick = openTodo;
+$('#todoClose').onclick = closeTodo;
+$('#todoModal').onclick = e => { if (e.target === $('#todoModal')) closeTodo(); };
+$('#todoAdd').onclick = () => { const inp = $('#todoText'); if (todoAdd(inp.value)) inp.value = ''; inp.focus(); };
+$('#todoText').addEventListener('keydown', e => { if (e.key === 'Enter') $('#todoAdd').click(); });
+window.addEventListener('keydown', e => { if (e.key === 'Escape' && todoUI.open) closeTodo(); });
+
+// ---------- клік по інтерактивних меблях (поза редактором) ----------
+const INTERACTIVE = new Set(['vinyl', 'taskboard', 'mailbox', 'hamster']);
+function itemAt(wx, wy) {
+  let best = null, bk = -Infinity;
+  for (const it of layout.items) {
+    if (!INTERACTIVE.has(it.type)) continue;
+    const v = visualRect(it);
+    if (wx < v.x || wx >= v.x + v.w || wy < v.y || wy >= v.y + v.h) continue;
+    if (v.y + v.h > bk) { bk = v.y + v.h; best = it; }
+  }
+  return best;
+}
+/** Вініл: вимкнено → платівка 1 → 2 → 3 → вимкнено (процедурний 8-bit lo-fi, sound.js). */
+function toggleVinyl() {
+  const i = Sound.musicNext ? Sound.musicNext({ gesture: true }) : -1;
+  if (!Sound.settings.enabled) officeNote('🔇 Звук вимкнено — увімкніть його у вкладці «Світ і Звук»', true);
+  else officeNote(i >= 0 ? `🎵 Платівка: «${VINYL_TRACKS[i]}» (клік — наступна)` : '⏹ Програвач вимкнено');
+  return i;
+}
+function useItem(it) {
+  if (!it) return null;
+  if (it.type === 'vinyl') toggleVinyl();
+  else if (it.type === 'taskboard') openTodo();
+  else if (it.type === 'mailbox') openMail();
+  else if (it.type === 'hamster') { officeNote(hamster.asleep ? '🐹 Хом\'як спить — усі ШІ відпочивають' : `🐹 Хом'як біжить: працюють ${hamster.n} ШІ`); Sound.play('ui', { gesture: true }); }
+  return it.type;
+}
+function updateMusicNotes(dt) {
+  if (!(Sound.musicTrack >= 0)) return;
+  for (const it of layout.items) {
+    if (it.type !== 'vinyl' || Math.random() >= dt * 2.2) continue;
+    particles.push({ k: 'note', x: it.x + 8 + rand(-3, 3), y: it.y - 8, vx: rand(-4, 4), vy: rand(-12, -7), life: 0, max: rand(1.4, 2.2), ph: rand(0, 6), c: pick(['#ffd84a', '#ff9ac0', '#9ad8ff']) });
+  }
+}
+
+// ---------- корона «MVP дня» ----------
+const mvp = { key: null };
+/** Хто напрацював найбільше часу за сьогодні (GET /api/stats → periods.today). */
+function updateMVP(data) {
+  const p = data && data.periods && data.periods.today, k = p && p.office && p.office.most_active_agent;
+  mvp.key = k && p.agents && p.agents[k] && p.agents[k].work_seconds > 0 ? k : null;
+  return mvp.key;
+}
+const CROWN = ['Y...Y...Y', 'YY.YRY.YY', 'YYYYYYYYY', 'YBYYRYYBY', 'YYYYYYYYY'];
+function drawCrown(wx, wy) {   // wy — нижній край корони (світові координати)
+  const x0 = Math.round(wx - 4), y0 = Math.round(wy - 5), col = { Y: '#ffd24a', R: '#e8445a', B: '#5ab0ff' };
+  for (let r = 0; r < 5; r++) for (let c = 0; c < 9; c++) if (CROWN[r][c] !== '.') ovPix(x0 + c - 1, y0 + r, 3, 1, '#7a4a10');
+  for (let r = 0; r < 5; r++) for (let c = 0; c < 9; c++) if (CROWN[r][c] !== '.') ovPix(x0 + c, y0 + r - 1, 1, 3, '#7a4a10');
+  for (let r = 0; r < 5; r++) for (let c = 0; c < 9; c++) { const ch = CROWN[r][c]; if (ch !== '.') ovPix(x0 + c, y0 + r, 1, 1, col[ch]); }
+  ovPix(x0 + 1, y0 + 2, 1, 1, '#fff6c0');
+}
+
+// ---------- втома: 30+ хв безперервної роботи — позіхання й бажання кави ----------
+const TIRED_AFTER = 30 * 60;   // с
+const YAWN_LINES = ['Позіх... Кави б!', 'Ох, 30 хвилин без перерви...', 'Мені потрібна кава. Терміново.', 'Аааах... ще один коміт — і кава'];
+function updateFatigue(r, dt) {
+  if (r.mode() === 'WORKING' && r.atDesk) r.workT += dt;
+  else if (r.idleT > 120) r.workT = 0;
+  if (r.workT < TIRED_AFTER || r.hidden || r.busy) return false;
+  if ((r.yawnT -= dt) > 0) return false;
+  r.yawnT = rand(45, 90); r.wantCoffee = true;
+  r.react = { kind: 'emote', emote: 'yawn', t: 0, dur: 2.4 };
+  if (!r.bubble) r.say(pick(YAWN_LINES), 2.6);
+  return true;
+}
+
+// ==========================================================================
 //   v2.5: РЕДАКТОР ПЛАНУВАННЯ (вкладка «🏗️ Дизайн»)
 // ==========================================================================
 // Модель і перевірки — editor.js (AIOfficeLayout). Тут — миша / клавіші, привид об'єкта, сітка й кнопки.
@@ -4741,7 +5378,8 @@ function editHiddenId() {
   return edit.drag && edit.drag.moved ? edit.drag.id : null;
 }
 const layoutItem = id => (id ? layout.items.find(it => it.id === id) || null : null);
-const cloneLayout = l => ({ v: l.v, floor: l.floor, wall: l.wall, floor2: l.floor2 || 'carpet', wall2: l.wall2 || 'wood', items: l.items.map(it => Object.assign({}, it)) });
+const cloneLayout = l => ({ v: l.v, floor: l.floor, wall: l.wall, floor2: l.floor2 || 'carpet', wall2: l.wall2 || 'wood',
+  floor3: l.floor3 || 'walnut', wall3: l.wall3 || 'paper', items: l.items.map(it => Object.assign({}, it)) });
 const isStaticItem = it => !!it && ART[it.type].layer === 'static';
 function editNote(text, err = false) {
   const el = $('#edNote');
@@ -4863,7 +5501,7 @@ function editStartPlace(type, v = 0) {
   if (!edit.on) setEditor(true);
   const it = { id: LAY.nextId(layout, type), type, x: 0, y: 0, rot: t.rots[0] };
   if (t.variants) it.v = clamp(v, 0, t.variants.length - 1);
-  const p = edit.hover || (t.wall ? { x: 30, y: 30 } : { x: 240, y: 170 });
+  const p = edit.hover || (t.wall ? { x: 30, y: 30 } : t.outdoor ? { x: 284, y: 232 } : { x: 240, y: 170 });
   const s = LAY.snap(it, p.x, p.y); it.x = s.x; it.y = s.y;
   edit.place = { it, ok: null, reason: '' }; editCheck(edit.place);
   edit.drag = null; edit.sel = null;
@@ -4882,6 +5520,18 @@ function editPlaceCommit() {
   return true;
 }
 function editTarget() { return edit.place ? edit.place.it : edit.drag && edit.drag.moved ? edit.drag.it : layoutItem(edit.sel); }
+/** v2.7: «🚫 Скасувати вибір» / Esc — прибрати предмет із курсора (розміщення, підняття, перетягування) і зняти виділення,
+ *  не вимикаючи редактор. Піднятий предмет лишається на старому місці. Повертає true, якщо було що скасовувати. */
+function editClearSelection() {
+  const had = !!(edit.place || edit.drag || edit.sel);
+  const st = (edit.place && edit.place.lifted && isStaticItem(edit.place.it)) || (edit.drag && edit.drag.moved && isStaticItem(edit.drag.it));
+  const lifted = edit.place && edit.place.lifted;
+  edit.place = null; edit.drag = null; edit.sel = null;
+  if (st) buildStatic();
+  if (had) editNote(lifted ? 'Вибір скасовано — предмет лишився на місці' : 'Вибір скасовано');
+  refreshEditor();
+  return had;
+}
 /** Наступна орієнтація (R): дзеркало або поворот на 90° (килими) — лише якщо нова розстановка коректна. */
 function editRotate() {
   const tgt = editTarget();
@@ -4936,7 +5586,7 @@ function editStyle(kind, v, room = edit.room) {
   const names = kind === 'floor' ? LAY.FLOORS : LAY.WALLS, lvl = (kind === 'floor' ? LAY.FLOOR_LVL : LAY.WALL_LVL)[v] || 1;
   if (!names[v]) return false;
   if (lvl > officeLevel()) { editNote(`🔒 «${names[v]}» відкриється на рівні ${lvl}`, true); return false; }
-  const key = room === 'lounge' ? kind + '2' : kind;
+  const key = room === 'lounge' ? kind + '2' : room === 'wing' ? kind + '3' : kind;   // v2.7: ліва кімната
   const next = cloneLayout(layout); next[key] = v;
   applyLayout(next); refreshEditor();
   return true;
@@ -4973,6 +5623,7 @@ function refreshEditor() {
   $('#edRotate').disabled = !t || t.rots.length < 2;
   $('#edVariant').disabled = !t || !t.variants;
   $('#edDelete').disabled = !t || !!edit.place;
+  $('#edCancel').disabled = !t && !edit.drag;   // v2.7
   const mv = $('#edMove');   // v2.6: інструмент «Перемістити / Підняти»
   mv.classList.toggle('on', edit.tool === 'move');
   mv.textContent = edit.tool === 'move' ? '✋ Перемістити: увімк (клік — узяти)' : '✋ Перемістити / Підняти';
@@ -4989,7 +5640,8 @@ function refreshEditor() {
   // v2.6: стилі — для вибраної кімнати (зал / лаунж), заблоковані — з позначкою «Рів. N»
   const lounge = LAY.loungeOpen();
   if (!lounge && edit.room === 'lounge') edit.room = 'office';
-  const fl = edit.room === 'lounge' ? layout.floor2 : layout.floor, wl = edit.room === 'lounge' ? layout.wall2 : layout.wall, lvl = officeLevel();
+  const sfx = edit.room === 'lounge' ? '2' : edit.room === 'wing' ? '3' : '';   // v2.7: зал / лаунж / ліва кімната
+  const fl = layout['floor' + sfx], wl = layout['wall' + sfx], lvl = officeLevel();
   for (const b of document.querySelectorAll('#edRoom .btn')) { b.classList.toggle('on', b.dataset.room === edit.room); if (b.dataset.room === 'lounge') b.disabled = !lounge; }
   const styleBtns = (sel, cur, lvls) => {
     for (const b of document.querySelectorAll(sel)) {
@@ -5020,7 +5672,8 @@ function visualRect(it) { const r = LAY.itemRect(it), top = LAY.TYPES[it.type].t
 /** Оверлей редактора у світових координатах: тайлова сітка (зал + лаунж), привид, підсвітка вільних / зайнятих клітинок. */
 function drawEditorOverlay() {
   if (!edit.on) return;
-  const c = ctx, rooms = LAY.loungeOpen() ? [LAY.ROOM, LAY.LOUNGE] : [LAY.ROOM], walls = LAY.loungeOpen() ? [LAY.WALL, LAY.LOUNGE_WALL] : [LAY.WALL];
+  const c = ctx, rooms = [LAY.ROOM, LAY.WING].concat(LAY.loungeOpen() ? [LAY.LOUNGE] : []);
+  const walls = [LAY.WALL, LAY.WING_WALL].concat(LAY.loungeOpen() ? [LAY.LOUNGE_WALL] : []);
   c.save();
   c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
   c.fillStyle = 'rgba(255,244,214,0.16)';
@@ -5030,7 +5683,10 @@ function drawEditorOverlay() {
   }
   for (const WL of walls) outlineRect(c, WL.x0, WL.y0, WL.x1 - WL.x0, WL.y1 - WL.y0, 'rgba(255,244,214,0.3)');
   if (LAY.loungeOpen()) { const D = LAY.LOUNGE_DOOR; outlineRect(c, D.x0, D.y0, D.x1 - D.x0, D.y1 - D.y0, 'rgba(120,200,255,0.6)'); }   // прохід — не замуровувати
-  for (const d of DESKS) { const s = seatOf(d); c.fillStyle = 'rgba(120,200,255,0.55)'; c.fillRect(Math.floor(s.x / T) * T + 3, Math.floor(s.y / T) * T + 3, 2, 2); }
+  { const D = LAY.WING_DOOR; outlineRect(c, D.x0 - 8, D.y0, D.x1 - D.x0 + 16, D.y1 - D.y0, 'rgba(120,200,255,0.6)'); }   // v2.7: прохід лівої кімнати
+  const pl = edit.place && LAY.TYPES[edit.place.it.type];
+  if (pl && pl.outdoor) { const O = LAY.OUTDOOR; outlineRect(c, O.x0, O.y0, O.x1 - O.x0, O.y1 - O.y0, 'rgba(255,244,214,0.45)'); }   // тротуар
+  for (const d of DESKS) { const s = seatOf(d); c.fillStyle = 'rgba(120,200,255,0.55)'; c.fillRect(LAY.cellToX(LAY.cellX(s.x)) + 3, Math.floor(s.y / T) * T + 3, 2, 2); }
   const g0 = edit.place || (edit.drag && edit.drag.moved ? edit.drag : null);
   if (g0) {
     const L0 = lights.length;
@@ -5039,15 +5695,15 @@ function drawEditorOverlay() {
     const r = LAY.itemRect(g0.it), t = LAY.TYPES[g0.it.type];
     c.fillStyle = g0.ok ? 'rgba(90,220,120,0.38)' : 'rgba(240,80,70,0.45)';
     if (t.wall || t.flat) c.fillRect(r.x, r.y, r.w, r.h);
-    else for (const fr of LAY.footRects(g0.it)) for (const cell of LAY.cellsOf(fr)) c.fillRect((cell % GW) * T, ((cell / GW) | 0) * T, T, T);
+    else for (const fr of LAY.footRects(g0.it)) for (const cell of LAY.cellsOf(fr)) c.fillRect(LAY.cellToX(cell % GW), ((cell / GW) | 0) * T, T, T);
     outlineRect(c, r.x, r.y, r.w, r.h, g0.ok ? '#5adc78' : '#f05046');
   } else if (edit.hover) {
     const h = edit.hover, hv = editPick(h.x, h.y);
     if (hv) { const v = visualRect(hv); outlineRect(c, v.x, v.y, v.w, v.h, edit.tool === 'move' ? '#8ad0ff' : 'rgba(255,255,255,0.7)'); }
-    const cx = Math.floor(h.x / T), cy = Math.floor(h.y / T);
+    const cx = LAY.cellX(h.x), cy = Math.floor(h.y / T);
     if (rooms.some(RM => h.x >= RM.x0 && h.x < RM.x1 && h.y >= 56 && h.y < RM.y1)) {
       c.fillStyle = free(cx, cy) ? 'rgba(90,220,120,0.4)' : 'rgba(240,80,70,0.45)';
-      c.fillRect(cx * T, cy * T, T, T);
+      c.fillRect(LAY.cellToX(cx), cy * T, T, T);
     }
   }
   const s = layoutItem(edit.sel);
@@ -5063,10 +5719,24 @@ function setMoveTool(on) {
   return edit.tool;
 }
 // ---------- миша й клавіші: редактор + камера ----------
+// v2.7: камера в редакторі — права / середня кнопка або Пробіл + ЛКМ (ліва без Пробілу — меблі), A / D — плавно
+const camKeys = new Map();
+let spaceHeld = false;
+const CAM_KEYS = { a: -1, A: -1, 'ф': -1, 'Ф': -1, d: 1, D: 1, 'в': 1, 'В': 1 };
+const CAM_KEY_SPEED = 240;   // світових px/с
+function updateCamKeys(dt) {
+  if (!camKeys.size) return 0;
+  let dir = 0; for (const v of camKeys.values()) dir += v;
+  if (dir) panCamera(clamp(dir, -1, 1) * CAM_KEY_SPEED * dt);
+  return dir;
+}
+window.addEventListener('keyup', e => { camKeys.delete(e.key); if (e.key === ' ') spaceHeld = false; });
+window.addEventListener('blur', () => { camKeys.clear(); spaceHeld = false; });
 screenCv.addEventListener('mousedown', e => {
-  if (e.button === 1 || (e.button === 0 && !edit.on && !hitTest(...Object.values(toWorld(e.clientX, e.clientY))))) {
-    cam.drag = { sx: e.clientX, cx: cam.x, moved: false };   // v2.6: перетягування сцени — панорама
-    if (e.button === 1) e.preventDefault();
+  const pan = e.button === 1 || e.button === 2 || (e.button === 0 && edit.on && spaceHeld);
+  if (pan || (e.button === 0 && !edit.on && !hitTest(...Object.values(toWorld(e.clientX, e.clientY))))) {
+    cam.drag = { sx: e.clientX, cx: cam.x, moved: false, button: e.button };   // v2.6: перетягування сцени — панорама
+    if (pan) e.preventDefault();
     return;
   }
   if (!edit.on || e.button !== 0) return;
@@ -5082,7 +5752,10 @@ window.addEventListener('mousemove', e => {
   screenCv.style.cursor = 'grabbing';
 });
 window.addEventListener('mouseup', () => {
-  if (cam.drag) { cam.drag = null; setTimeout(() => { cam.dragged = false; }, 0); }
+  if (cam.drag) {
+    if (cam.drag.moved && cam.drag.button === 2) cam.ctxSkip = true;   // v2.7: ПКМ-панорама — без повороту предмета
+    cam.drag = null; setTimeout(() => { cam.dragged = false; }, 0);
+  }
   if (edit.on) editUp();
 });
 screenCv.addEventListener('wheel', e => {   // коліщатко — огляд лаунжу й сусідньої будівлі
@@ -5090,9 +5763,16 @@ screenCv.addEventListener('wheel', e => {   // коліщатко — огляд
   const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
   panCamera(clamp(d, -240, 240) * 0.35 * (window.devicePixelRatio || 1) / S * 2);
 }, { passive: false });
+const takeCtxSkip = () => { const s = !!cam.ctxSkip; cam.ctxSkip = false; return s; };   // v2.7: після ПКМ-панорами
 screenCv.addEventListener('contextmenu', e => {   // правий клік у редакторі — повернути предмет
   e.preventDefault();
-  if (edit.on) editRotate();
+  if (!takeCtxSkip() && edit.on) editRotate();
+});
+// v2.7: подвійний клік по персонажу — камера плавно стежить за ним
+screenCv.addEventListener('dblclick', e => {
+  if (edit.on) return;
+  const p = toWorld(e.clientX, e.clientY), h = hitTest(p.x, p.y);
+  if (h && h.kind === 'robot') camFollow(h.r);
 });
 window.addEventListener('keydown', e => {
   if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
@@ -5100,26 +5780,57 @@ window.addEventListener('keydown', e => {
   if (k === 'ArrowLeft' || k === 'ArrowRight') { panCamera((k === 'ArrowLeft' ? -1 : 1) * 32); e.preventDefault(); return; }
   if (k === 'Home') { camShow('home'); e.preventDefault(); return; }
   if (!edit.on) return;
+  if (k === ' ') { spaceHeld = true; e.preventDefault(); return; }   // v2.7: Пробіл + ЛКМ — панорама
+  if (CAM_KEYS[k] != null && !e.ctrlKey && !e.altKey) { camKeys.set(k, CAM_KEYS[k]); e.preventDefault(); return; }   // A / D
   if (k === 'r' || k === 'R' || k === 'к' || k === 'К') { editRotate(); e.preventDefault(); }
   else if (k === 'm' || k === 'M' || k === 'ь' || k === 'Ь') { setMoveTool(edit.tool !== 'move'); e.preventDefault(); }
   else if (k === 'Delete' || k === 'Backspace') { editDelete(); e.preventDefault(); }
   else if (k === 'Escape') {
-    if (edit.place) editCancelPlace();
-    else if (edit.drag) { const s = isStaticItem(edit.drag.it); edit.drag = null; if (s) buildStatic(); }
-    else if (edit.tool === 'move') setMoveTool(false);
-    else edit.sel = null;
-    refreshEditor();
+    // v2.7: Esc миттєво скидає активний вибір (предмет у курсорі / у руці / виділення); без вибору — вимикає «Перемістити»
+    if (!editClearSelection() && edit.tool === 'move') setMoveTool(false);
   }
 });
 $('#edToggle').onclick = () => setEditor(!edit.on);
 $('#edRotate').onclick = () => editRotate();
 $('#edVariant').onclick = () => editVariant();
 $('#edDelete').onclick = () => editDelete();
+$('#edCancel').onclick = () => editClearSelection();   // v2.7
 $('#edMove').onclick = () => setMoveTool(edit.tool !== 'move');
 $('#edAgent').onchange = e => editBindAgent(e.target.value);
 for (const b of document.querySelectorAll('#edFloor .btn')) b.onclick = () => editStyle('floor', b.dataset.v);
 for (const b of document.querySelectorAll('#edWall .btn')) b.onclick = () => editStyle('wall', b.dataset.v);
 for (const b of document.querySelectorAll('#edRoom .btn')) b.onclick = () => { if (b.dataset.room !== 'lounge' || LAY.loungeOpen()) edit.room = b.dataset.room; refreshEditor(); };
+// v2.7: пресети стилю — підтвердження другим кліком (4 с)
+const presetArm = { key: null, at: 0 };
+function applyStylePreset(key, confirmed = false) {
+  const P = LAY.PRESETS[key];
+  if (!P) return null;
+  if (!confirmed && (presetArm.key !== key || Date.now() - presetArm.at > 4000)) {
+    presetArm.key = key; presetArm.at = Date.now();
+    editNote(`Стиль «${P.name}» замінить підлогу, стіни й декор (столи, кухня й шафи лишаються). Клацніть ще раз, щоб підтвердити`);
+    refreshPresetButtons();
+    return 'armed';
+  }
+  presetArm.key = null;
+  const res = LAY.applyPreset(key, layout, officeLevel());
+  if (res.error) { editNote(res.error, true); return null; }
+  edit.drag = edit.place = null; edit.sel = null;
+  applyLayout(res.layout);
+  Sound.play('fanfare'); confetti();
+  editNote(`✨ Стиль «${res.name}»: додано ${res.added} предметів` + (res.skipped ? `, пропущено ${res.skipped} (рівень або місце)` : ''));
+  refreshPresetButtons(); refreshEditor();
+  return res;
+}
+function refreshPresetButtons() {
+  for (const b of document.querySelectorAll('#edPresets .btn')) {
+    const P = LAY.PRESETS[b.dataset.preset];
+    if (!P) continue;
+    const armed = presetArm.key === b.dataset.preset && Date.now() - presetArm.at <= 4000;
+    b.textContent = armed ? '✔ Точно? Клацніть ще раз' : `${P.icon} ${P.name}`;
+    b.classList.toggle('on', armed);
+  }
+}
+for (const b of document.querySelectorAll('#edPresets .btn')) b.onclick = () => { applyStylePreset(b.dataset.preset); setTimeout(refreshPresetButtons, 4100); };
 $('#edLounge').onclick = () => { Prog.unlockLounge(); checkLoungeUnlock(); camShow('home'); };
 $('#edReset').onclick = () => {
   const b = $('#edReset');

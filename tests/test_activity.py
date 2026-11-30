@@ -42,17 +42,32 @@ class Base(unittest.TestCase):
 
 
 class TestLongTask(Base):
-    def test_task_lasts_5_minutes_without_file_changes(self):
+    def test_task_lasts_5_minutes_while_events_flow(self):
+        """v2.7: довге завдання живе, поки надходять реальні події (інструменти) — без змін файлів."""
         self.ev("task_start", pid=100)
         self.alive[100] = True
-        for _ in range(30):              # 5 хв, кроками по 10 с, без жодних подій і змін файлів
+        for i in range(30):              # 5 хв, кроками по 10 с; інструмент кожні 60 с
             self.clock.tick(10)
+            if i % 6 == 5:
+                self.ev("tool_start", tool="Read", tool_id=f"r{i}")
+                self.ev("tool_end", tool="Read", tool_id=f"r{i}")
             s = self.snap()
             self.assertTrue(s["working"])
             self.assertEqual(s["state"], act.WORKING)
         self.assertEqual(s["confidence"], act.EXACT)
         self.assertAlmostEqual(s["task_duration"], 300, delta=0.5)
         self.assertEqual(s["active_sessions"], 1)
+
+    def test_live_but_silent_process_goes_idle_after_watchdog(self):
+        """v2.7: живий процес без жодних подій 90+ с — не генерація (раніше: години «роботи»)."""
+        self.ev("task_start", pid=100)
+        self.alive[100] = True
+        self.clock.tick(act.WATCHDOG_SILENCE - 1)
+        self.assertTrue(self.snap()["working"])
+        self.clock.tick(2)
+        s = self.snap()
+        self.assertFalse(s["working"])
+        self.assertEqual(s["state"], act.IDLE)
 
     def test_task_end(self):
         self.ev("task_start")
@@ -137,7 +152,7 @@ class TestCancelAndCrash(Base):
 
     def test_stale_task_without_pid_expires(self):
         self.ev("task_start")              # PID невідомий (немає psutil)
-        self.clock.tick(act.TASK_STALE - 10)
+        self.clock.tick(act.WATCHDOG_SILENCE - 10)
         self.assertTrue(self.snap()["working"])
         self.clock.tick(20)
         self.assertFalse(self.snap()["working"])
@@ -149,12 +164,18 @@ class TestCancelAndCrash(Base):
         self.clock.tick(30)
         self.assertTrue(self.snap()["working"])
 
-    def test_long_tool_with_live_pid_never_expires(self):
+    def test_lost_tool_end_with_live_pid_no_longer_hangs(self):
+        """v2.7: втрачений PostToolUse при живому Claude раніше тримав TOOL_USE вічно (години фантомної роботи)."""
         self.ev("task_start", pid=7)
         self.alive[7] = True
         self.ev("tool_start", tool="Bash", tool_id="build")
         self.clock.tick(act.TOOL_STALE * 2)
-        self.assertEqual(self.snap()["state"], act.TOOL_USE)
+        self.assertEqual(self.snap()["state"], act.IDLE)
+        # кінець довгої збірки таки прийшов — це знову робота: нове завдання з цього моменту
+        self.ev("tool_end", tool="Bash", tool_id="build")
+        s = self.snap()
+        self.assertTrue(s["working"])
+        self.assertEqual(s["task_duration"], 0.0)
 
 
 class TestDedupAndOrder(Base):
@@ -262,12 +283,13 @@ class TestBrowserSessions(Base):
 
     def test_lost_tab_expires(self):
         self.ev("task_start", sid="tab-2", agent="GEMINI", source="browser")
-        self.clock.tick(act.BROWSER_TTL - 5)
+        self.clock.tick(act.WATCHDOG_SILENCE - 5)
         self.assertTrue(self.snap("GEMINI")["working"])
-        self.clock.tick(10)
+        self.clock.tick(10)                 # v2.7: генерація не підтверджується heartbeat-ом — watchdog
         s = self.snap("GEMINI")
         self.assertFalse(s["working"])
-        self.assertEqual(s["sessions"], 0)
+        self.clock.tick(act.BROWSER_TTL)    # вкладка мовчить — сесію прибрано
+        self.assertEqual(self.snap("GEMINI")["sessions"], 0)
 
 
 class TestOffline(Base):

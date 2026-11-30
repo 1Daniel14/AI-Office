@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-AI OFFICE v2.4 — модель активності ШІ-агентів (без HTTP, без рендерингу).
+AI OFFICE v2.7 — модель активності ШІ-агентів (без HTTP, без рендерингу).
 
 Два класи джерел:
   * сесійні — явні події життєвого циклу з ідентифікатором сесії:
@@ -31,6 +31,13 @@ AI OFFICE v2.4 — модель активності ШІ-агентів (без
 thinking, waiting) відновлює ЯВНЕ завдання з початковим часом старту — персонаж одразу сідає за стіл,
 таймер і рядок статистики продовжуються. Без такого сигналу tool_start без task_start, як і раніше,
 вважається неявним фоновим завданням (інструмент після Stop).
+
+Watchdog активності (v2.7): зайнята сесія, від якої понад WATCHDOG_SILENCE (90 с) не надходило жодної
+РЕАЛЬНОЇ ознаки роботи (подія завдання / інструмента / субагента, heartbeat із busy=true або зміна файлу
+транскрипту), закривається за часом ОСТАННЬОЇ реальної ознаки (а не моменту спрацювання) і стає «призупиненою»
+(stalled). Винятку «живий PID + відкритий інструмент = вічно» більше немає: саме він (втрачений PostToolUse)
+накручував години фантомної роботи. Наступна подія роботи від живого процесу відкриває НОВЕ завдання з часу
+цієї події — проміжок тиші в статистику не потрапляє. Ручне скидання — reset_agent() (POST /api/reset).
 
 Модуль потокобезпечний: усі публічні методи ActivityModel беруть self.lock.
 Час інжектується (clock), тож логіку можна тестувати без реального очікування.
@@ -87,6 +94,10 @@ MAX_SUBAGENTS = 32
 LATE_TOLERANCE = 0.0         # подія з ts < останнього ts сесії вважається запізнілою
 RESUME_TTL = TASK_STALE      # v2.4: скільки чекати першої події завдання, перерваного перезапуском трекера
 RESUME_EVENTS = {"tool_start", "tool_end", "thinking", "waiting"}   # подія живого процесу = завдання триває
+WATCHDOG_SILENCE = 90.0      # v2.7: зайнята сесія без реальних ознак роботи довше — завдання закривається
+# v2.7: події, що є РЕАЛЬНОЮ ознакою роботи (heartbeat — лише з busy=true; session_start — ні)
+REAL_EVENTS = {"task_start", "tool_start", "tool_end", "thinking", "waiting", "subagent_start", "subagent_end"}
+LIFECYCLE_EVENTS = {"task_start", "task_end", "task_cancel", "idle", "error", "session_end"}
 
 ALIASES = {"CHATGPT": "GPT", "OPENAI": "GPT", "CLAUDE CODE": "CLAUDE", "CLAUDE-CODE": "CLAUDE", "BARD": "GEMINI"}
 NAME_RE = re.compile(r"^[A-Z0-9_\- ]{1,16}$")
@@ -150,7 +161,8 @@ class EventError(ValueError):
 class Session:
     __slots__ = ("id", "agent", "source", "pid", "pid_ctime", "transcript", "created", "last_event", "last_ts",
                  "task_active", "task_started", "tools", "waiting", "thinking", "detail", "client", "ended",
-                 "error_at", "error_detail", "tool_seq", "closed_tools", "subagents", "implicit", "probed")
+                 "error_at", "error_detail", "tool_seq", "closed_tools", "subagents", "implicit", "probed",
+                 "last_real", "stalled")
 
     def __init__(self, sid: str, agent: str, source: str, now: float):
         self.id, self.agent, self.source = sid, agent, source
@@ -175,6 +187,8 @@ class Session:
         self.subagents: "OrderedDict[str, tuple[str, float]]" = OrderedDict()
         self.implicit = False          # завдання почалося без task_start (фоновий агент після Stop)
         self.probed = 0.0              # mtime транскрипту, який уже перевірено зондом
+        self.last_real = 0.0           # v2.7: остання РЕАЛЬНА ознака роботи (час події, не прийому)
+        self.stalled = False           # v2.7: завдання закрив watchdog — наступна подія роботи відкриє нове
 
     @property
     def priority(self) -> int:
@@ -215,7 +229,8 @@ class Session:
     def to_dict(self) -> dict:
         return {"id": self.id, "agent": self.agent, "source": self.source, "pid": self.pid,
                 "pid_ctime": self.pid_ctime, "transcript": self.transcript, "created": self.created,
-                "last_event": self.last_event, "last_ts": self.last_ts, "task_active": self.task_active,
+                "last_event": self.last_event, "last_ts": self.last_ts, "last_real": self.last_real,
+                "task_active": self.task_active,
                 "task_started": self.task_started, "detail": self.detail, "client": self.client,
                 "tools": [[k, v[0], v[1]] for k, v in self.tools.items()],
                 "subagents": [[k, v[0], v[1]] for k, v in self.subagents.items()]}
@@ -259,6 +274,7 @@ class AgentInfo:
         self.available = False           # чи є хоч одне ввімкнене джерело (для OFFLINE)
         self.reported_state = IDLE       # для логування переходів
         self.est_open = None             # v2.2: відкрита серія імпульсного джерела для статистики
+        self.reset_at = 0.0              # v2.7: ручне скидання — імпульси до цього моменту ігноруються
 
 
 class ActivityModel:
@@ -279,8 +295,8 @@ class ActivityModel:
         self.source_stats: dict[str, dict] = {}
         self.dirty = False                # є зміни для збереження сесій на диск
         self.observer = None              # v2.2: stats.StatsStore (історія й статистика)
-        # v2.4: завдання, перервані перезапуском трекера: sid -> (agent, task_started, expires_at)
-        self.resumable: dict[str, tuple[str, float, float]] = {}
+        # v2.4: завдання, перервані перезапуском трекера: sid -> (agent, task_started, expires_at, last_seen)
+        self.resumable: dict[str, tuple[str, float, float, float]] = {}
         self.restore_dead: set[str] = set()   # сесії з sessions.json, чий процес точно завершився
         for n in ("CLAUDE", "GEMINI", "GPT"):
             self._agent(n)
@@ -370,11 +386,11 @@ class ActivityModel:
                 return False
             if now - last > RESUME_TTL:
                 return False          # остання ознака життя надто давня — не підхоплюємо
-            self.resumable[sid] = (name, started, now + RESUME_TTL)
+            self.resumable[sid] = (name, started, now + RESUME_TTL, max(last, started))
             return True
 
     def _expire_resumable(self, now: float) -> None:
-        for sid, (agent, _, until) in list(self.resumable.items()):
+        for sid, (agent, _, until, _last) in list(self.resumable.items()):
             if now > until:
                 self.resumable.pop(sid, None)
                 self._rec("orphan_close", sid)
@@ -487,13 +503,21 @@ class ActivityModel:
             else:
                 pend = None
             was_busy, was_task = s.busy, s.task_active and not s.implicit
+            ets = min(float(ts), now)
             if pend is not None:
                 if pend[0] == agent and etype in RESUME_EVENTS and source != "browser":
-                    # v2.4: завдання почалося до перезапуску трекера, живий процес працює далі:
-                    # явне завдання з початковим стартом (_track продовжить незакритий рядок статистики)
-                    s.task_active, s.task_started, s.implicit = True, pend[1], False
+                    if ets - pend[3] <= WATCHDOG_SILENCE:
+                        # v2.4: завдання почалося до перезапуску трекера, живий процес працює далі:
+                        # явне завдання з початковим стартом (_track продовжить незакритий рядок статистики)
+                        s.task_active, s.task_started, s.implicit = True, pend[1], False
+                        self._note(f"{agent}: сесію {sid[:12]} підхоплено посеред завдання (після перезапуску)")
+                    else:
+                        # v2.7: між останньою ознакою життя й цією подією — тиша, довша за watchdog:
+                        # старий рядок закривається за останньою подією, робота триває новим завданням
+                        self._rec("orphan_close", sid)
+                        s.task_active, s.task_started, s.implicit = True, ets, False
+                        self._note(f"{agent}: сесія {sid[:12]} продовжує роботу після паузи — нове завдання")
                     s.detail = "продовжує завдання"
-                    self._note(f"{agent}: сесію {sid[:12]} підхоплено посеред завдання (після перезапуску)")
                 else:
                     self._rec("orphan_close", sid)   # нове завдання / нова сесія — старий рядок закриваємо
             restart, tool_added, end_status = False, False, "completed"
@@ -505,6 +529,16 @@ class ActivityModel:
                 s.client = clean_text(data.get("client"), 24)
 
             late = ts < s.last_ts - LATE_TOLERANCE
+            real = etype in REAL_EVENTS or (etype == "heartbeat" and busy is True)
+            if etype in LIFECYCLE_EVENTS:
+                s.stalled = False
+            elif s.stalled and not late and not s.busy and real and etype != "subagent_end":
+                # v2.7: watchdog закрив завдання, але живий процес знову працює — нове явне завдання з цієї події
+                s.task_active, s.task_started, s.implicit, s.stalled = True, ets, False, False
+                s.detail = "продовжує завдання"
+                self._note(f"{agent}: сесія {sid[:12]} знову працює (після watchdog) — нове завдання")
+            if real and not late:
+                s.last_real = max(s.last_real, ets)
             s.last_event = now
             a.last_exact = now
             if source != "browser":
@@ -658,6 +692,8 @@ class ActivityModel:
             if dead_reason is None and s.source == "browser":
                 if now - s.last_event > BROWSER_TTL:
                     dead_reason = "немає зв'язку з вкладкою"
+                else:
+                    self._watchdog(s, now, None)   # v2.7: вкладка жива, але генерація не підтверджується
             elif dead_reason is None:
                 fresh = s.last_event
                 mtime = None
@@ -667,15 +703,15 @@ class ActivityModel:
                         fresh = max(fresh, min(mtime, now))
                 self._probe_interrupt(s, now, mtime)
                 idle_for = now - fresh
+                self._watchdog(s, now, mtime)   # v2.7: 90 с без реальних ознак роботи — завдання закривається
                 if s.subagents and idle_for > SUBAGENT_STALE:
                     was_busy = s.busy
                     s.subagents.clear()
                     self._track(s, was_busy, fresh, "completed")
                     self._note(f"{s.agent}: сесія {sid[:12]} — субагенти без подій, вважаються завершеними")
                 if s.task_active:
+                    # v2.7: виняток «живий PID + відкритий інструмент = вічно» прибрано (див. _watchdog)
                     limit = TOOL_STALE if s.tools else TASK_STALE
-                    if alive is True and s.tools:
-                        limit = float("inf")     # процес живий і інструмент ще працює
                     if idle_for > limit:
                         was_busy = s.busy
                         s.end_task()
@@ -701,6 +737,78 @@ class ActivityModel:
                 self.sessions.pop(sid, None)
                 self.dirty = True
                 self._note(f"{s.agent}: сесія {sid[:12]} закрита ({dead_reason})")
+
+    def _last_real(self, s: Session, now: float, mtime: float | None) -> float:
+        """v2.7: остання реальна ознака роботи зайнятої сесії (подія або зміна транскрипту)."""
+        last = s.last_real or s.last_event
+        if s.task_active and s.task_started:
+            last = max(last, min(s.task_started, now))
+        for _name, t0 in list(s.tools.values()) + list(s.subagents.values()):
+            last = max(last, min(t0, now))
+        if mtime:
+            m = min(mtime, now)
+            if m > last:
+                last = m
+                self._rec("task_touch", s.id, m)   # статистика бачить ту саму ознаку життя
+        return last
+
+    def _watchdog(self, s: Session, now: float, mtime: float | None) -> bool:
+        """v2.7: зайнята сесія без реальних ознак роботи понад WATCHDOG_SILENCE — завдання закривається
+        за часом ОСТАННЬОЇ ознаки (не моменту виявлення), сесія стає «призупиненою». True — спрацював."""
+        if not s.busy:
+            return False
+        last = self._last_real(s, now, mtime)
+        if now - last <= WATCHDOG_SILENCE:
+            return False
+        was_busy = s.busy
+        s.end_task()
+        s.subagents.clear()
+        s.stalled = True
+        self._track(s, was_busy, last, "completed")
+        s.detail = f"немає подій {int(WATCHDOG_SILENCE)} с — завдання закрито"
+        self.dirty = True
+        self._note(f"{s.agent}: сесія {s.id[:12]} — watchdog: {int(now - last)} с без подій, завдання закрито")
+        return True
+
+    def reset_agent(self, name) -> dict:
+        """v2.7: ручне скидання завислого стану агента (кнопка «Скинути завислу сесію»).
+        Зайняті сесії закриваються за останньою реальною ознакою роботи (status cancelled), завдання,
+        що очікували підхоплення після перезапуску, — закриваються, імпульси до цього моменту ігноруються."""
+        n = normalize_name(name)
+        if not n:
+            raise EventError("agent: очікується ім'я 1-16 символів [A-Z0-9_- ]")
+        with self.lock:
+            now = self.clock()
+            a = self.agents.get(n)
+            if a is None:
+                raise EventError("невідомий агент")
+            closed = 0
+            for s in self.sessions.values():
+                if s.agent != n:
+                    continue
+                s.error_at = 0.0
+                if not s.busy:
+                    continue
+                was_busy = s.busy
+                last = min(s.last_real or s.last_event, now)
+                if s.task_active and s.task_started:
+                    last = max(last, min(s.task_started, now))
+                s.end_task()
+                s.subagents.clear()
+                s.stalled = True
+                self._track(s, was_busy, last, "cancelled")
+                s.detail = "скинуто вручну"
+                closed += 1
+            for sid, item in list(self.resumable.items()):
+                if item[0] == n:
+                    self.resumable.pop(sid, None)
+                    self._rec("orphan_close", sid)
+                    closed += 1
+            a.reset_at = now
+            a.error_at = 0.0
+            self.dirty = True
+            self._note(f"{n}: стан скинуто вручну (закрито завдань: {closed})")
+            return {"ok": True, "agent": n, "closed": closed}
 
     def check_liveness(self) -> None:
         with self.lock:
@@ -732,7 +840,9 @@ class ActivityModel:
                             self.restore_dead.add(sid)
                         elif d.get("task_active") and d.get("task_started") is not None:
                             # v2.4: живучість невідома — чекаємо першої події завдання від процесу
-                            self.resumable[sid] = (agent, min(float(d["task_started"]), now), now + RESUME_TTL)
+                            started = min(float(d["task_started"]), now)
+                            seen = min(float(d.get("last_real") or d.get("last_event") or started), now)
+                            self.resumable[sid] = (agent, started, now + RESUME_TTL, max(seen, started))
                         continue
                     a = self._agent(agent)
                     if a is None:
@@ -742,6 +852,7 @@ class ActivityModel:
                     s.transcript = d.get("transcript") if isinstance(d.get("transcript"), str) else None
                     s.last_event = min(float(d.get("last_event") or now), now)
                     s.last_ts = float(d.get("last_ts") or 0.0)
+                    s.last_real = min(float(d.get("last_real") or s.last_event), now)
                     s.task_active = bool(d.get("task_active"))
                     s.task_started = d.get("task_started") if s.task_active else None
                     s.detail = clean_text(d.get("detail"), 60)
@@ -750,6 +861,13 @@ class ActivityModel:
                         s.tools[str(k)] = (clean_text(name, 40), float(t))
                     for k, name, t in (d.get("subagents") or [])[:MAX_SUBAGENTS]:
                         s.subagents[str(k)] = (clean_text(name, 40), float(t))
+                    if s.busy and now - max(s.last_real, s.last_event) > WATCHDOG_SILENCE:
+                        # v2.7: живий, але простоюючий процес (термінал / VS Code) — не генерація: без свіжої
+                        # події завдання не відновлюємо (незакритий рядок stats.db закриється за останньою подією)
+                        s.end_task()
+                        s.subagents.clear()
+                        s.stalled = True
+                        s.detail = "простоює (після перезапуску трекера)"
                     self.sessions[sid] = s
                     if s.busy:          # статистика підхоплює незакритий рядок попереднього запуску
                         self._rec("task_begin", sid, agent, source, s.confidence, s.started())
@@ -802,7 +920,8 @@ class ActivityModel:
             if state == IDLE and not suppress:
                 # імпульси, що сталися до/під час браузерної генерації, вже «поглинуті» точним джерелом
                 # (Enter, що надіслав запит у вкладці, не має тримати агента після task_end)
-                live = [e for e in a.estimated.values() if e.active(now) and e.last > a.browser_busy_at]
+                live = [e for e in a.estimated.values()
+                        if e.active(now) and e.last > a.browser_busy_at and e.last > a.reset_at]
                 if live:
                     e = max(live, key=lambda e: e.last)
                     state, started, detail, source, conf = WORKING, e.streak_start or e.last, e.detail, e.source, ESTIMATED

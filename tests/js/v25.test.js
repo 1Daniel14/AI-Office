@@ -246,7 +246,7 @@ test('маршрути після перестановки: персонажі �
   // вільні персонажі після будь-якої зміни не «застрягають»: ходять лише досяжними клітинками
   g.run('robots.find(o => o.key === "CLAUDE").manual = "rest"');
   step(g, 30);
-  assert.equal(g.run('robots.every(r => { const c = Math.floor(r.x / T), d = Math.floor(r.y / T); return r.moving || r.busy || free(c, d) || r.pose !== "stand"; })'), true);
+  assert.equal(g.run('robots.every(r => { const c = AIOfficeLayout.cellX(r.x), d = Math.floor(r.y / T); return r.moving || r.busy || free(c, d) || r.pose !== "stand"; })'), true);
 });
 
 test('закріплення столу за агентом: прив\'язка з редактора, переїзд агента, збереження прив\'язки', () => {

@@ -176,7 +176,7 @@ test('editor.js: L-диван — складний слід (кут вільни
     const rects = LAY.footRects(sofa);
     assert.equal(rects.length, 2);
     const grid = LAY.buildGrid(Object.assign({}, d, { items: d.items.concat([sofa]) }));
-    assert.equal(grid[Math.floor(156 / 8) * LAY.GW + Math.floor(508 / 8)], 0, 'кут під L — прохідний');
+    assert.equal(grid[LAY.cellIndex(508, 156)], 0, 'кут під L — прохідний');
     assert.equal(LAY.footRects(Object.assign({}, sofa, { rot: 2 }))[1].x, 504, 'дзеркало переносить «хвіст» L');
     const l2 = Object.assign(LAY.defaultLayout(), { floor2: 'loft', wall2: 'library' });
     assert.deepEqual(LAY.parse(LAY.serialize(l2)).layout, l2);
@@ -187,14 +187,14 @@ test('editor.js: L-диван — складний слід (кут вільни
 test('лаунж: закритий на рівні 1, відкривається на рівні 2 («подарунок новосілля»), кнопка тесту, маршрути', () => {
   const g = loadGame();
   assert.equal(g.run('AIOfficeLayout.loungeOpen()'), false);
-  assert.equal(g.run('free(62, 12)'), false, 'клітинки лаунжу закриті');
+  assert.equal(g.run('free(AIOfficeLayout.cellX(496), 12)'), false, 'клітинки лаунжу закриті');
   g.run('Prog.add(160)');   // рівень 2 «живим» XP
   assert.equal(g.run('Prog.level'), 2);
   step(g, 0.1);
   assert.equal(g.run('AIOfficeLayout.loungeOpen()'), true, 'рівень 2 — лаунж відкрито');
   const kit = g.run('layout.items.filter(i => i.x >= 488).map(i => i.type)');
   for (const k of ['rug_round', 'pouf', 'cat_bed', 'cat_bowl']) assert.ok(kit.includes(k), k);
-  assert.ok(g.run('free(62, 12)'));
+  assert.ok(g.run('free(AIOfficeLayout.cellX(496), 12)'));
   assert.ok(g.run('SPOTS.pouf.length') >= 1);
   // персонаж доходить у лаунж і назад
   const ok = g.run(`(() => { const r = robots[0]; const p = findPath(r.x, r.y, 560, 150); return !!p && p[p.length - 1].x === 560; })()`);
@@ -526,14 +526,15 @@ test('рендер: лаунж, Воєнкомат, двері, нічне св�
   assert.ok(i('sound.js') < i('editor.js') && i('editor.js') < i('progression.js') && i('progression.js') < i('game.js'));
 });
 
-test('збірка v2.6: progression.js у AI-Office.spec, build_exe.bat, run_tests.bat; версія 2.6 всюди', () => {
+test('збірка v2.6: progression.js у AI-Office.spec, build_exe.bat, run_tests.bat; версія узгоджена всюди', () => {
   const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
   assert.match(read('AI-Office.spec'), /\('progression\.js', '\.'\)/);
   assert.match(read('build_exe.bat'), /--add-data "progression\.js;\."/);
   assert.match(read('run_tests.bat'), /progression\.js/);
-  assert.match(read('game.js'), /const VERSION = '2\.6'/);
-  assert.match(read('index.html'), /AI OFFICE v2\.6/);
-  assert.match(read('tracker.py'), /__version__ = "2\.6"/);
-  assert.equal(JSON.parse(read('integrations/browser-extension/manifest.json')).version, '2.6');
-  assert.match(read('CHANGELOG.md'), /^# Історія змін AI Office\s+## 2\.6/);
+  // v2.7: версія зростає — тут перевіряється узгодженість (конкретне число — у тесті поточної версії)
+  const ver = read('game.js').match(/const VERSION = '([\d.]+)'/)[1];
+  assert.ok(read('index.html').includes(`AI OFFICE v${ver}`));
+  assert.ok(read('tracker.py').includes(`__version__ = "${ver}"`));
+  assert.equal(JSON.parse(read('integrations/browser-extension/manifest.json')).version, ver);
+  assert.ok(read('CHANGELOG.md').includes('## 2.6'), 'історія v2.6 збережена');
 });
