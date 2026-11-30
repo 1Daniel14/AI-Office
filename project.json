@@ -55,6 +55,12 @@
         "text": "Звуки офісу / Office sounds",
         "type": "bool",
         "value": false
+      },
+      "show_panel": {
+        "order": 5,
+        "text": "Панель керування / Show office panel",
+        "type": "bool",
+        "value": false
       }
     }
   }

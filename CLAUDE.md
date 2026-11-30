@@ -39,8 +39,10 @@
   `wallpaperOn()` / `applyWallpaper()` / `setWallpaperMode()`; FPS — `perf`, `frameInterval()` (30 FPS у шпалерах і без
   фокусу; у звичайному активному вікні — без обмеження); трекер — `API_BASE` (`let`), `pollDelay()`, `discoverApi()`
   (8765–8775); шпалери з `?wallpaper=1` не надсилають heartbeat; `#pairReset` → `POST /api/pair/reset`.
+  Панель у шпалерах: `#wpGear` (⚙️, видно лише з `body.wallpaper`, коли панель схована) і властивість `show_panel`;
+  відкрита панель у шпалерах — `PANEL_FPS` (60), інакше 30. H і подвійний клік у Wallpaper Engine не працюють (Windows).
 - `project.json` (v3.0) — опис шпалер Wallpaper Engine (тип `web`, `index.html?wallpaper=1`, властивості сезон / погода /
-  час доби / Воєнкомат / звук). До EXE не потрапляє.
+  час доби / Воєнкомат / звук / `show_panel`). До EXE не потрапляє.
 - `editor.js` (v2.5–2.7) — модель планування без DOM (`AIOfficeLayout`): каталог `TYPES` (49 предметів, `CATEGORIES`, `lvl`), `defaultLayout()` (= офіс v2.4),
   `buildGrid()`/`reachMap()`/`validate()`/`canPlace()` — кожна зміна меблів мусить лишати досяжними крісла, каву,
   диван, двері, вихід і (v2.6) прохід до лаунжу; збереження в `localStorage` (`ai-office-layout`). Завантажується перед `game.js`.
@@ -60,6 +62,9 @@
   «живий PID = працює вічно». Ручне скидання — `ActivityModel.reset_agent()` / `POST /api/reset` (лише self / local).
 - Стан у `%LOCALAPPDATA%/AI-Office/`: `api_token`, `server.json` (фактичний порт), `sessions.json`, `integrations.json`, `stats.db`.
 - Збірка EXE: `build_exe.bat` / `AI-Office.spec` (PyInstaller). Нові файли, потрібні EXE, додавати туди.
+- Релізний пакет (v3.0): `build_release.bat` [`rebuild`] → `release\AI-Office-v3.0\` + `.zip` (у `.gitignore`).
+  Скрипти й інструкція для друзів — джерела в `packaging\` (`.bat` — CRLF без BOM, `.txt` — CRLF з BOM).
+  Нові файли релізу — і в список копіювання, і в перевірку архіву в `build_release.bat`.
 
 ## Правила
 

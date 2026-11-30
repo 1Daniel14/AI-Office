@@ -38,7 +38,7 @@ test('перемикач «Режим шпалер» зберігається й
   assert.equal(g.run('setWallpaperMode(true)'), true);
   assert.equal(g.run('settings.collapsed'), true);
   assert.equal(JSON.parse(g.store['ai-office']).wallpaper, true);
-  assert.equal(g.run('wpHint.text.includes("H")'), true, 'підказка, як повернути панель');
+  assert.equal(g.run('wpHint.text.includes("⚙️")'), true, 'підказка, як повернути панель');
   g.run('setCollapsed(false)');   // те, що роблять H і подвійний клік по порожньому місцю
   assert.equal(g.run('wallpaperOn()'), true, 'відкрита панель не вимикає режим');
   assert.equal(g.run('setWallpaperMode(false)'), false);
@@ -46,6 +46,37 @@ test('перемикач «Режим шпалер» зберігається й
   const src = read('game.js');
   assert.match(src, /!h && !itemAt\(p\.x, p\.y\) && settings\.collapsed\) setCollapsed\(false\)/, 'подвійний клік по порожньому');
   assert.match(src, /e\.key === 'h' \|\| e\.key === 'H'/, 'клавіша H');
+});
+
+test('шпалери: панель — кнопка ⚙️ і властивість show_panel (H і подвійний клік перехоплює Windows); 60 FPS з панеллю', () => {
+  const g = loadGame({ location: WP });
+  const L = 'window.wallpaperPropertyListener';
+  assert.equal(g.run('settings.collapsed'), true);
+  assert.ok(Math.abs(g.run('frameInterval()') - 1000 / 30) < 1e-9, 'панель схована — 30 FPS');
+  g.run(`${L}.applyUserProperties({ show_panel: { value: true } })`);
+  assert.equal(g.run('settings.collapsed'), false, 'show_panel: true — панель одразу відкрита');
+  assert.ok(Math.abs(g.run('frameInterval()') - 1000 / 60) < 1e-9, 'панель відкрита — 60 FPS');
+  g.run('perf.focused = false');
+  assert.ok(Math.abs(g.run('frameInterval()') - 1000 / 60) < 1e-9, 'робочий стіл без фокусу — все одно 60');
+  g.run(`${L}.applyUserProperties({ season: { value: 'autumn' } })`);
+  assert.equal(g.run('settings.collapsed'), false, 'інші властивості не чіпають панель');
+  g.run(`${L}.applyUserProperties({ show_panel: { value: false } })`);
+  assert.equal(g.run('settings.collapsed'), true);
+  assert.ok(Math.abs(g.run('frameInterval()') - 1000 / 30) < 1e-9);
+  // звичайне вікно з відкритою панеллю — як раніше (без обмеження / 30 у фоні)
+  const n = loadGame();
+  n.run('setCollapsed(false)');
+  assert.equal(n.run('frameInterval()'), 0);
+  // кнопка ⚙️: поруч із панеллю, видима лише в шпалерах, відкриває панель лівим кліком
+  const html = read('index.html'), src = read('game.js');
+  assert.match(html, /<button id="wpGear" class="btn hidden"[^>]*>⚙️<\/button>/);
+  assert.match(html, /#wpGear \{ display: none;[^}]*opacity: \.25/);
+  assert.match(html, /body\.wallpaper #wpGear:not\(\.hidden\) \{ display: block; \}/);
+  assert.match(html, /#wpGear:hover[^{]*\{ opacity: \.95; \}/);
+  assert.match(src, /\$\('#wpGear'\)\.onclick = \(\) => setCollapsed\(false\)/);
+  assert.match(src, /\$\('#wpGear'\)\.classList\.toggle\('hidden', !v\)/);
+  const sp = JSON.parse(read('project.json')).general.properties.show_panel;
+  assert.deepEqual([sp.type, sp.value, sp.text], ['bool', false, 'Панель керування / Show office panel']);
 });
 
 // ------------------------------------------------------------------- FPS --
@@ -84,7 +115,7 @@ test('Wallpaper Engine: властивості з project.json застосов�
   g.run(`window.wallpaperPropertyListener.applyUserProperties({ season: { value: 'lava' }, tod: { value: 42 } })`);
   assert.equal(g.run('settings.season + "/" + settings.tod'), 'winter/night', 'невідомі значення ігноруються');
   const props = JSON.parse(read('project.json')).general.properties;
-  for (const k of ['season', 'weather', 'tod', 'voenkomat', 'sound']) assert.ok(props[k], k);
+  for (const k of ['season', 'weather', 'tod', 'voenkomat', 'sound', 'show_panel']) assert.ok(props[k], k);
 });
 
 // --------------------------------------------------------------- трекер --

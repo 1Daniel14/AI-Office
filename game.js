@@ -24,6 +24,8 @@
    v3.0: режим живих шпалер (Wallpaper Engine): ?wallpaper=1 або перемикач «Режим шпалер» — панель схована
    (H / подвійний клік по порожньому), автопідключення до фонового трекера з плавним очікуванням і пошуком порту,
    обмеження 30 FPS у режимі шпалер і коли вікно у фоні; «Скинути прив'язку розширення».
+   v3.0 (доповнення): у шпалерах Windows перехоплює клавіатуру й подвійні кліки — панель відкривається кнопкою ⚙️
+   у правому верхньому куті або властивістю Wallpaper Engine show_panel; поки панель відкрита — до 60 FPS.
    ========================================================================== */
 
 const VERSION = '3.0';
@@ -4616,13 +4618,15 @@ let lastT = performance.now();
 // v3.0: обмеження FPS — у режимі шпалер і коли вікно у фоні (не забирати кадри в ігор); Wallpaper Engine може
 // задати ще нижчу межу (applyGeneralProperties.fps) або поставити шпалери на паузу (setPaused)
 const BG_FPS = 30;
+const PANEL_FPS = 60;   // v3.0: шпалери з відкритою панеллю — плавний редактор меблів
 const perf = { focused: true, paused: false, fpsCap: 0, last: -1e9 };
 window.addEventListener('focus', () => { perf.focused = true; });
 window.addEventListener('blur', () => { perf.focused = false; });
 /** Мінімальний інтервал між кадрами, мс (0 — без обмеження, як раніше). */
 function frameInterval() {
   let cap = Infinity;
-  if (wallpaperOn() || !perf.focused || document.hidden) cap = BG_FPS;
+  if (wallpaperOn() && !settings.collapsed && !document.hidden) cap = PANEL_FPS;
+  else if (wallpaperOn() || !perf.focused || document.hidden) cap = BG_FPS;
   if (perf.fpsCap > 0) cap = Math.min(cap, perf.fpsCap);
   return cap === Infinity ? 0 : 1000 / cap;
 }
@@ -4817,8 +4821,10 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 function setCollapsed(v) {
   settings.collapsed = v; save();
   panel.classList.toggle('hidden', v); mini.classList.toggle('hidden', !v);
+  $('#wpGear').classList.toggle('hidden', !v);   // v3.0: ⚙️ — видно лише в режимі шпалер (CSS body.wallpaper)
 }
 $('#collapse').onclick = () => setCollapsed(true);
+$('#wpGear').onclick = () => setCollapsed(false);   // v3.0: шпалери — клавіатура й подвійний клік недоступні
 mini.onclick = () => setCollapsed(false);
 window.addEventListener('keydown', e => {
   if ((e.key === 'h' || e.key === 'H' || e.key === 'р' || e.key === 'Р') && document.activeElement.tagName !== 'INPUT') setCollapsed(!settings.collapsed);
@@ -5975,7 +5981,7 @@ function applyWallpaper(on) {
 function setWallpaperMode(on) {
   settings.wallpaper = !!on; save();
   const res = applyWallpaper(wallpaperOn());
-  if (res) wpNote('🖼 Режим шпалер: панель — клавіша H або подвійний клік по порожньому місцю', 5);
+  if (res) wpNote('🖼 Режим шпалер: панель — кнопка ⚙️ у правому верхньому куті', 5);
   return res;
 }
 $('#wpToggle').onclick = () => setWallpaperMode(!settings.wallpaper);
@@ -6007,6 +6013,7 @@ window.wallpaperPropertyListener = {
     save();
     if (typeof v('voenkomat') === 'boolean' && v('voenkomat') !== vkOn()) setVoenkomat(v('voenkomat'));
     if (typeof v('sound') === 'boolean') { Sound.setEnabled(v('sound')); refreshSound(); }
+    if (typeof v('show_panel') === 'boolean') setCollapsed(!v('show_panel'));   // v3.0: «Панель керування»
     refreshPanel();
   },
   applyGeneralProperties(p) {

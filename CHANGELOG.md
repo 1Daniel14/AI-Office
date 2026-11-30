@@ -39,6 +39,26 @@
   файли релізу). Тест версії v2.7 тепер перевіряє узгодженість; harness приймає `location` / `fetch`.
 - `project.json` до EXE не потрапляє (його читає лише Wallpaper Engine з папки проєкту); нових файлів для EXE немає.
 
+### Панель у режимі шпалер (`game.js`, `index.html`, `project.json`)
+- На робочому столі Windows перехоплює клавіатуру й подвійні кліки, тож H і подвійний клік у Wallpaper Engine
+  не відкривали панель. Тепер: **напівпрозора кнопка ⚙️** у правому верхньому куті (лише в режимі шпалер, коли панель
+  схована; прозорість 0.25, при наведенні — 0.95) і властивість **`show_panel`** «Панель керування / Show office panel»
+  у налаштуваннях шпалер (показує / ховає панель одразу).
+- Поки панель у шпалерах відкрита — до **60 FPS** (плавний редактор меблів); схована — знову 30.
+
+### Релізний пакет «під ключ» (`build_release.bat`, `packaging\` — нові)
+- `build_release.bat` очищає `release\`, перезбирає `dist\AI-Office.exe`, якщо його немає або він старший за
+  вихідні файли (`rebuild` — завжди), копіює EXE, `project.json`, інтерфейс (`index.html`, `game.js`, `sound.js`,
+  `editor.js`, `progression.js`), `dialogues.json`, `README.md`, `integrations\` і файли з `packaging\` у
+  `release\AI-Office-v3.0\`, пакує `release\AI-Office-v3.0.zip` (`Compress-Archive`) і перевіряє вміст архіву.
+- Для друзів: `1_Увімкнути_фоновий_трекер.bat` (ярлик `AI-Office-Tracker.lnk` в автозавантаженні на
+  `AI-Office.exe --headless` + запуск і перевірка `/api/health`; попередження, якщо запущено прямо з архіву),
+  `2_Вимкнути_автозапуск.bat` (видаляє ярлик і зупиняє лише фонові `AI-Office.exe --headless`),
+  `3_Підключити_CLI_(Claude_і_Gemini).bat` (перевіряє Node.js, підключає hooks лише встановлених CLI через майстер
+  із попереднім переглядом), `ЯК_ЗАПУСТИТИ.txt`.
+- `AI-Office.exe --headless` перевірено: лише фоновий трекер — без вікна симулятора, консолі й браузера.
+- `release/` додано в `.gitignore`.
+
 ## 2.7 — Activity Watchdog, Editable Left Room, Style Presets, +15 Interactive Furniture & Texture Upgrade (2026-11-30)
 
 ### Залізний фікс зависання таймера (`activity.py`, `stats.py`, `tracker.py`)

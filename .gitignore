@@ -38,3 +38,6 @@ node_modules/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# --- релізний пакет (build_release.bat): папка й архів, лише локально ---
+release/
