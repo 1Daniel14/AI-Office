@@ -28,7 +28,7 @@
    у правому верхньому куті або властивістю Wallpaper Engine show_panel; поки панель відкрита — до 60 FPS.
    ========================================================================== */
 
-const VERSION = '3.0';
+const VERSION = '3.1';
 const W = 480, H = 300, T = 8, GW = window.AIOfficeLayout.GW, GH = window.AIOfficeLayout.GH;
 let API_BASE = location.protocol.startsWith('http') ? '' : 'http://127.0.0.1:8765';   // v3.0: let — пошук порту (discoverApi)
 // v3.0: режим живих шпалер, увімкнений адресою (Wallpaper Engine: index.html?wallpaper=1) — не зберігається
@@ -87,7 +87,7 @@ function shadowE(cx, cy, rx, ry, a = 0.22) {
   ring(rx, ry, a * 0.55);
   ring(Math.max(1, Math.round(rx * 0.62)), Math.max(0, ry - 1), a * 0.6);
 }
-function line(x0, y0, x1, y1, c) {
+function pxLine(x0, y0, x1, y1, c) {
   x0 = Math.round(x0); y0 = Math.round(y0); x1 = Math.round(x1); y1 = Math.round(y1);
   const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
   let err = dx + dy;
@@ -1647,7 +1647,7 @@ function buildStatic() {
     fp(x0, 220, x1 - x0, 29, 'walk');
     R(x0, 220, Math.min(x1, bldR) - x0, 2, 'rgba(0,0,0,.2)');
     if (vkOn()) staticVKPorch();   // v2.6: ґанок Воєнкомату — поверх тротуару
-    for (let i = 0; i < (x1 - x0) / 30; i++) { const cx = x0 + srnd() * (x1 - x0), cy = 222 + srnd() * 25; line(cx, cy, cx + 2 + srnd() * 3, cy + 1 + srnd() * 2, '#8a8478'); }
+    for (let i = 0; i < (x1 - x0) / 30; i++) { const cx = x0 + srnd() * (x1 - x0), cy = 222 + srnd() * 25; pxLine(cx, cy, cx + 2 + srnd() * 3, cy + 1 + srnd() * 2, '#8a8478'); }
     if (season !== 'winter') for (let i = 0; i < (x1 - x0) / 20; i++) { const x = Math.floor((x0 + srnd() * (x1 - x0)) / 16) * 16, y = 221 + srnd() * 26; R(x, y, 1, 2, '#5f9a3e'); R(x + 1, y + 1, 1, 1, '#7cbf4a'); }
     // бордюр
     R(x0, 249, x1 - x0, 4, '#d2ccc2'); R(x0, 249, x1 - x0, 1, '#e6e0d6'); R(x0, 252, x1 - x0, 1, '#8a847a');
@@ -1657,7 +1657,7 @@ function buildStatic() {
     R(x0, 253, x1 - x0, 2, 'rgba(0,0,0,.25)');
     for (let i = 0; i < (x1 - x0) / 26; i++) { // тріщинки
       let cx = x0 + srnd() * (x1 - x0), cy = 256 + srnd() * 38;
-      for (let k = 0; k < 4; k++) { const nx = cx + (srnd() - 0.3) * 7, ny = cy + (srnd() - 0.5) * 5; line(cx, cy, nx, clamp(ny, 255, 295), '#33333a'); cx = nx; cy = clamp(ny, 255, 295); }
+      for (let k = 0; k < 4; k++) { const nx = cx + (srnd() - 0.3) * 7, ny = cy + (srnd() - 0.5) * 5; pxLine(cx, cy, nx, clamp(ny, 255, 295), '#33333a'); cx = nx; cy = clamp(ny, 255, 295); }
     }
     for (let i = 0; i < (x1 - x0) / 120; i++) { const px = x0 + srnd() * (x1 - x0), py = 258 + srnd() * 30; R(px, py, 10 + srnd() * 10, 5 + srnd() * 4, '#3e3e46'); } // латки
     for (let x = Math.floor(x0 / 24) * 24 + 4; x < x1; x += 24) { R(x, 275, 13, 2, '#e9dc7a'); R(x, 276, 13, 1, '#c9bc5a'); }
@@ -1940,9 +1940,9 @@ function drawClock(cx = 177, cy = 20) {
   circ(cx, cy, 8, '#4a2c18'); circ(cx, cy, 7, '#f6efe0');
   for (let i = 0; i < 12; i += 3) { const a = i / 12 * Math.PI * 2; R(cx + Math.sin(a) * 6, cy - Math.cos(a) * 6, 1, 1, '#7a5034'); }
   const d = new Date(), hA = ((d.getHours() % 12) + d.getMinutes() / 60) / 12 * Math.PI * 2, mA = d.getMinutes() / 60 * Math.PI * 2, sA = d.getSeconds() / 60 * Math.PI * 2;
-  line(cx, cy, cx + Math.sin(hA) * 3.5, cy - Math.cos(hA) * 3.5, '#2a1a10');
-  line(cx, cy, cx + Math.sin(mA) * 5.5, cy - Math.cos(mA) * 5.5, '#2a1a10');
-  line(cx, cy, cx + Math.sin(sA) * 5.5, cy - Math.cos(sA) * 5.5, '#c0392b');
+  pxLine(cx, cy, cx + Math.sin(hA) * 3.5, cy - Math.cos(hA) * 3.5, '#2a1a10');
+  pxLine(cx, cy, cx + Math.sin(mA) * 5.5, cy - Math.cos(mA) * 5.5, '#2a1a10');
+  pxLine(cx, cy, cx + Math.sin(sA) * 5.5, cy - Math.cos(sA) * 5.5, '#c0392b');
 }
 function drawGarland() {
   const cols = ['#ff5a5a', '#ffd84a', '#5ad1ff', '#7aff7a'];
@@ -1985,7 +1985,7 @@ function drawDesk(d) {
   R(x + 10, y + 2, 9, 6, '#f4f0e6'); R(x + 11, y + 3, 6, 1, '#9aa6b0'); R(x + 11, y + 5, 5, 1, '#9aa6b0'); R(x + 12, y + 1, 7, 1, '#e4e0d6');
   // настільна лампа
   const lampLit = AMB.night > 0.4 || (weatherNow() === 'rain' && on) || (!!o && !o.hidden && blackoutK() > 0.3);   // v2.4: у темряві — настільні лампи
-  R(x + 2, y + 6, 6, 2, '#2a5a4a'); line(x + 4, y + 6, x + 6, y - 3, '#2a5a4a'); line(x + 6, y - 3, x + 9, y - 5, '#2a5a4a');
+  R(x + 2, y + 6, 6, 2, '#2a5a4a'); pxLine(x + 4, y + 6, x + 6, y - 3, '#2a5a4a'); pxLine(x + 6, y - 3, x + 9, y - 5, '#2a5a4a');
   R(x + 7, y - 7, 6, 3, '#3a8a6a'); R(x + 7, y - 7, 6, 1, '#5aaa8a'); R(x + 8, y - 4, 4, 1, lampLit ? '#fff0a0' : '#2a5a4a');
   if (lampLit) lights.push({ x: x + 10, y: y + 2, r: 22, c: '#ffd890', a: 0.6, glow: 0.3 }, { x: x + 10, y: y + 6, r: 40, c: '#ffc878', a: 0.2, soft: true });
   // чашка з парою
@@ -2656,7 +2656,7 @@ function drawFicus(x, y) { // фікус-деревце в плетеному к
   R(x, b - 11, 14, 11, OUT); R(x + 1, b - 10, 12, 9, '#c8a060');
   for (let i = 0; i < 9; i += 2) { R(x + 1, b - 10 + i, 12, 1, '#a88040'); for (let j = (i % 4 ? 0 : 2); j < 12; j += 4) R(x + 1 + j, b - 10 + i, 2, 1, '#e0bc7a'); }
   R(x, b - 11, 14, 1, '#e8c888');
-  R(cx - 1, b - 24, 2, 13, '#6b4426'); R(cx - 1, b - 24, 1, 13, '#8a5a34'); line(cx, b - 18, cx + 4, b - 22, '#6b4426');
+  R(cx - 1, b - 24, 2, 13, '#6b4426'); R(cx - 1, b - 24, 1, 13, '#8a5a34'); pxLine(cx, b - 18, cx + 4, b - 22, '#6b4426');
   const cl = (px, py, r, c) => { circ(px, py, r + 1, OUT); circ(px, py, r, c); };
   cl(cx - 4, b - 25, 5, '#2c6a2c'); cl(cx + 4, b - 27, 5, '#3f8a3a'); cl(cx, b - 32, 5, '#3f8a3a'); cl(cx + 1, b - 23, 4, '#5fb04a');
   circ(cx - 1, b - 33, 2, '#6ac050'); circ(cx + 5, b - 28, 2, '#6ac050'); circ(cx - 5, b - 26, 2, '#4a9a42');
@@ -2835,9 +2835,9 @@ function drawCuckooClock(x, y) { // шале-годинник: різьблен�
   if (quarter) { const bob = Math.floor(time * 6) % 2; R(cx - 1, y + 7 - bob, 3, 3, '#e8d8a0'); R(cx + 2, y + 8 - bob, 1, 1, '#e08a2a'); R(cx, y + 7 - bob, 1, 1, '#2a1a10'); }
   circ(cx, y + 14, 3, '#f4ecd8'); R(cx, y + 14, 1, 1, '#2a1a10');
   const mA = d.getMinutes() / 60 * Math.PI * 2, hA = ((d.getHours() % 12) + d.getMinutes() / 60) / 12 * Math.PI * 2;
-  line(cx, y + 14, cx + Math.sin(mA) * 2.6, y + 14 - Math.cos(mA) * 2.6, '#2a1a10'); line(cx, y + 14, cx + Math.sin(hA) * 1.6, y + 14 - Math.cos(hA) * 1.6, '#5a2a10');
+  pxLine(cx, y + 14, cx + Math.sin(mA) * 2.6, y + 14 - Math.cos(mA) * 2.6, '#2a1a10'); pxLine(cx, y + 14, cx + Math.sin(hA) * 1.6, y + 14 - Math.cos(hA) * 1.6, '#5a2a10');
   const sw = Math.round(Math.sin(time * 3.2) * 2);
-  line(cx, y + 18, cx + sw, y + 24, '#c8a040'); circ(cx + sw, y + 25, 1, '#e0b850');
+  pxLine(cx, y + 18, cx + sw, y + 24, '#c8a040'); circ(cx + sw, y + 25, 1, '#e0b850');
   R(x + 3, y + 18, 1, 5, '#6a6a72'); R(x + 12, y + 18, 1, 7, '#6a6a72');
   R(x + 2, y + 23, 3, 4, '#5a3418'); R(x + 11, y + 25, 3, 3, '#5a3418'); R(x + 2, y + 23, 3, 1, '#7a4a24'); R(x + 11, y + 25, 3, 1, '#7a4a24');
 }
@@ -2970,7 +2970,7 @@ function drawHamster(x, y) { // клітка з колесом: що більш�
   // колесо (обід, спиці, що обертаються)
   for (let a = 0; a < 28; a++) { const an = a / 28 * Math.PI * 2; R(Math.round(cx + Math.cos(an) * 6), Math.round(cy + Math.sin(an) * 6), 1, 1, a < 14 ? '#f09a4a' : '#c8642a'); }
   const rot = hamster.phase * Math.PI * 2;
-  for (let k = 0; k < 3; k++) { const an = rot + k * 2.094; line(cx, cy, cx + Math.cos(an) * 5, cy + Math.sin(an) * 5, '#d8804a'); }
+  for (let k = 0; k < 3; k++) { const an = rot + k * 2.094; pxLine(cx, cy, cx + Math.cos(an) * 5, cy + Math.sin(an) * 5, '#d8804a'); }
   R(cx, cy, 1, 1, '#7a3a1a'); R(cx, cy + 1, 1, b - 6 - cy - 1, '#9aa0a8');
   const fur = '#e8a860', belly = '#fff4e0';
   if (hamster.asleep) {   // клубочок у кутку
@@ -3001,7 +3001,7 @@ function drawVinyl(x, y, it) { // програвач на тумбі + ящик 
   const a = playing ? time * 6 : 0;
   R(cx - 1, cy, 3, 1, playing ? ['#e05a5a', '#ffd84a', '#5ab0ff'][Sound.musicTrack % 3] : '#c0392b');
   R(cx + Math.round(Math.cos(a) * 4), cy + Math.round(Math.sin(a) * 1.5), 1, 1, '#6a6470');   // відблиск, що біжить
-  R(x + 16, b - 18, 2, 2, '#9aa0a8'); line(x + 17, b - 17, cx + 3, cy, '#c8ccd4');            // тонарм
+  R(x + 16, b - 18, 2, 2, '#9aa0a8'); pxLine(x + 17, b - 17, cx + 3, cy, '#c8ccd4');            // тонарм
   if (playing) lights.push({ x: x + 14, y: b - 6, r: 10, c: '#ffd060', a: 0.3, glow: 0.3 });
 }
 function drawTaskboard(x, y) { // настінна корк-дошка Kanban: «Треба / Роблю / Готово», стікери — з твого списку задач дня
@@ -3082,7 +3082,7 @@ function drawPanoWindow(x, y) { // панорамне вікно: гори з с
 }
 function drawHangingPlant(x, y) { // підвісний вазон: гачок, мотузки, теракота, ліани з листям у 4 тонах
   const cx = x + 8;
-  R(cx - 1, y, 3, 2, '#5a5a62'); line(cx, y + 2, cx - 5, y + 12, '#c8a878'); line(cx, y + 2, cx + 5, y + 12, '#c8a878'); line(cx, y + 2, cx, y + 12, '#b89868');
+  R(cx - 1, y, 3, 2, '#5a5a62'); pxLine(cx, y + 2, cx - 5, y + 12, '#c8a878'); pxLine(cx, y + 2, cx + 5, y + 12, '#c8a878'); pxLine(cx, y + 2, cx, y + 12, '#b89868');
   R(cx - 6, y + 12, 13, 6, OUT); panel3(cx - 5, y + 12, 11, 5, '#c0683a'); R(cx - 4, y + 14, 9, 1, '#e8a070');
   const lv = ['#2c6a2c', '#3f8a3a', '#5fb04a', '#8ad060'];
   for (const [vx, len] of [[-5, 14], [-2, 10], [2, 16], [5, 11]]) {
@@ -3217,7 +3217,7 @@ function drawTree(x, base = 244, still = false) {
   const sway = still ? 0 : Math.round(Math.sin(time * 0.9 + x) * 0.6);
   const cy = top - 8;
   if (s === 'winter') {
-    line(x, cy + 10, x - 7, cy - 4, '#5a3a22'); line(x, cy + 8, x + 6, cy - 5, '#5a3a22'); line(x, cy + 6, x + sway, cy - 8, '#5a3a22'); line(x - 4, cy + 2, x - 9, cy - 1, '#5a3a22');
+    pxLine(x, cy + 10, x - 7, cy - 4, '#5a3a22'); pxLine(x, cy + 8, x + 6, cy - 5, '#5a3a22'); pxLine(x, cy + 6, x + sway, cy - 8, '#5a3a22'); pxLine(x - 4, cy + 2, x - 9, cy - 1, '#5a3a22');
     R(x - 8, cy - 5, 3, 1, '#ffffff'); R(x + 5, cy - 6, 3, 1, '#ffffff'); R(x - 1 + sway, cy - 9, 3, 1, '#ffffff');
   } else {
     const c = s === 'autumn' ? ['#b8452a', '#d9772b', '#e9a23b'] : ['#2c6a2c', '#3f8a3a', '#5fb04a'];
@@ -4493,7 +4493,7 @@ function drawBrawl(z) {
   if (ph === 2) { R(x - 7, y + 6, 3, 6, CH_OUT); R(x - 6, y + 7, 1, 4, lk.pants); R(x - 7, y + 11, 3, 1, '#2a1c18'); }
   if (ph === 3) { R(x + 8, y + 6, 3, 6, CH_OUT); R(x + 9, y + 7, 1, 4, '#2a2418'); R(x + 8, y + 11, 3, 1, '#2a2418'); }
   const ba = t * 9, bx2 = x + Math.cos(ba) * 15, by2 = y - 18 + Math.sin(ba) * 4;   // ремінь
-  line(x + 2, y - 14, bx2, by2, '#6a3a1e'); line(x + 2, y - 13, bx2, by2 + 1, '#8a5030'); R(bx2 - 1, by2 - 1, 3, 3, '#d8b860');
+  pxLine(x + 2, y - 14, bx2, by2, '#6a3a1e'); pxLine(x + 2, y - 13, bx2, by2 + 1, '#8a5030'); R(bx2 - 1, by2 - 1, 3, 3, '#d8b860');
   for (let i = 0; i < 3; i++) {
     const a = t * 5 + i * 2.1, px = Math.round(x + Math.cos(a) * 19), py = Math.round(y - 10 + Math.sin(a * 1.3) * 8);
     R(px, py - 1, 1, 3, '#ffe04a'); R(px - 1, py, 3, 1, '#ffe04a'); R(px, py, 1, 1, '#fff8d0');
@@ -4638,8 +4638,8 @@ function frame(now) {
   perf.last = now;
   const dt = Math.min(0.05, (now - lastT) / 1000);
   lastT = now;
-  try { update(dt); render(); }
-  catch (e) { console.error(e); }
+  try { update(dt); render(); if (DIAG.pending) diagStage('frame:ok'); }
+  catch (e) { if (!DIAG.err) diagError(e, 'frame'); else console.error(e); }
 }
 
 // ==========================================================================
@@ -4759,14 +4759,22 @@ const AI_STATES = {
   WAITING: ['Чекає дозволу', 'wait'], ERROR: ['Помилка', 'err'], OFFLINE: ['Офлайн', 'off'],
 };
 const SOURCE_NAMES = {
-  'claude-hooks': 'Claude Code hooks', 'gemini-hooks': 'Gemini CLI hooks', browser: 'розширення браузера',
+  'claude-hooks': 'Claude Code hooks', 'gemini-hooks': 'Gemini CLI hooks', 'antigravity-hooks': 'Antigravity', 'codex-hooks': 'Codex',
+  browser: 'розширення браузера',
   'event-api': 'API подій', files: '~/.claude (файли)', window: 'вікно (Enter/клік)', api: 'API активності', none: 'немає',
 };
 // v2.5: короткі теги джерела для компактного рядка телеметрії (повна назва — у підказці)
 const SOURCE_SHORT = {
-  'claude-hooks': 'Claude hooks', 'gemini-hooks': 'Gemini hooks', browser: 'браузер', 'event-api': 'API подій',
+  'claude-hooks': 'Claude hooks', 'gemini-hooks': 'Gemini hooks', 'antigravity-hooks': 'Antigravity', 'codex-hooks': 'Codex', browser: 'браузер', 'event-api': 'API подій',
   files: '~/.claude', window: 'вікно', api: 'API',
 };
+// v3.1: джерело (клієнт) окремо від агента: «Codex · codex · gpt-…» — клієнт і модель лише коли їх підтвердив сам клієнт
+function sourceDetail(a) {
+  const base = SOURCE_NAMES[a.source] || a.source || '—';
+  if (a.source !== 'antigravity-hooks' && a.source !== 'codex-hooks') return base;
+  const extra = [a.client && a.client !== a.source ? a.client : '', a.model || ''].filter(Boolean);
+  return extra.length ? base + ' · ' + extra.join(' · ') : base;
+}
 // Реальний стан ШІ для панелі: {label, cls, timer, sessions, source, exact, note}
 function aiView(r, nowS = Date.now() / 1000) {
   if (!backend.online) {
@@ -4790,7 +4798,7 @@ function aiView(r, nowS = Date.now() / 1000) {
   else note = a.seconds_ago != null ? `остання активність ${fmtAgo(a.seconds_ago)}` : 'очікую активності';
   return {
     label, cls, timer, sessions: String(a.active_sessions || 0) + (a.sessions > a.active_sessions ? `/${a.sessions}` : ''),
-    source: SOURCE_NAMES[a.source] || a.source || '—', exact, note,
+    source: sourceDetail(a), exact, note,
   };
 }
 function agentInfo(r) { return aiView(r).note; }
@@ -4803,7 +4811,7 @@ const INTEG_STATES = {
 function integView(nowS = Date.now() / 1000) {
   const list = backend.online && backend.data && backend.data.integrations;
   if (!list) return [];
-  return ['claude', 'gemini', 'browser'].filter(k => list[k]).map(k => {
+  return ['claude', 'gemini', 'antigravity', 'codex', 'browser'].filter(k => list[k]).map(k => {
     const v = list[k];
     const [label, cls] = INTEG_STATES[v.state] || [v.state, ''];
     const ago = v.last_event ? fmtAgo(nowS - backend.offset - v.last_event) : 'подій ще не було';
@@ -5161,7 +5169,15 @@ function renderStats() {
       ${statCell('⌛', 'Середнє', fmtHMS(a.avg_task_seconds), 'Середня тривалість завершеного завдання')}
       ${statCell('☀', 'Пікова година', a.peak_hour_label)}
       ${statCell('🎯', 'Точний трекінг', pctText(a.accuracy_pct), 'Частка часу з точних джерел (hooks / API подій)')}
-    </div></div>`).join(''));
+    </div>${sourceRow(a)}</div>`).join(''));
+}
+/** v3.1: «За клієнтом» — час по джерелах агента (Codex, Antigravity, браузер…). Загальний час агента — об'єднання
+ *  інтервалів, тож сума клієнтів може перевищувати його (перекриття враховано один раз). */
+function sourceRow(a) {
+  const src = a.by_source ? Object.values(a.by_source).filter(x => x.work_seconds > 0) : [];
+  if (!src.length) return '';
+  const items = src.map(x => `${esc(x.label)} ${esc(fmtHMS(x.work_seconds))}${x.active_now ? ' ●' : ''}`).join(' · ');
+  return `<div class="sm-src" title="Час за клієнтом (джерелом). Перекриття між клієнтами в загальному часі рахується один раз">За клієнтом: ${items}</div>`;
 }
 /** Текст підказки стовпчика 24-годинної гістограми. */
 function hourTip(h, sec, peak) {
@@ -5442,10 +5458,47 @@ function editNote(text, err = false) {
   el.textContent = text; el.className = 'onote' + (err ? ' err' : '');
 }
 /** Застосувати нове планування: сітка, місця, столи, персонажі (переплановують маршрут), статичний шар, збереження. */
+// v3.1: діагностика розміщення меблів. Етапи пишуться в localStorage (`ai-office-diag`): якщо сторінка зависне, після
+// перезапуску видно останній завершений етап (editPlaceCommit → applyLayout → syncLayout → buildStatic → store → sound →
+// refresh → frame). Кадри й панель працюють, поки є хоча б один успішний render().
+const DIAG_KEY = 'ai-office-diag';
+const DIAG = { stage: 'idle', err: null, pending: false, prev: null };
+function diagStage(stage) {
+  DIAG.stage = stage; DIAG.pending = stage !== 'frame:ok';
+  try { localStorage.setItem(DIAG_KEY, JSON.stringify({ stage, t: Date.now(), err: DIAG.err })); } catch { /* ignore */ }
+}
+function diagError(e, where) {
+  const text = ((e && e.stack) || String(e)).split('\n').slice(0, 6).join(' | ');
+  if (!DIAG.err) DIAG.err = { where: where || DIAG.stage, text };   // перший виняток зі стеком
+  try { console.error('[AI Office] ' + (where || DIAG.stage) + ':', e); } catch { /* ignore */ }
+  try { localStorage.setItem(DIAG_KEY, JSON.stringify({ stage: DIAG.stage, t: Date.now(), err: DIAG.err })); } catch { /* ignore */ }
+}
+try {
+  const raw = localStorage.getItem(DIAG_KEY);
+  DIAG.prev = raw ? JSON.parse(raw) : null;
+  if (DIAG.prev && DIAG.prev.stage !== 'frame:ok' && DIAG.prev.stage !== 'idle') console.warn('[AI Office] попередній сеанс завершився на етапі «' + DIAG.prev.stage + '»', DIAG.prev.err || '');
+} catch { DIAG.prev = null; }
+window.addEventListener('error', e => { if (DIAG.pending) diagError(e && (e.error || e.message), 'window.onerror'); });
+window.addEventListener('unhandledrejection', e => { if (DIAG.pending) diagError(e && e.reason, 'unhandledrejection'); });
+/** Застосувати нове планування як транзакцію: якщо будь-який етап кидає виняток — планування й залежний стан
+ *  (сітка, столи, місця, статичний шар) відкочуються до попереднього, у сховище нічого не потрапляє. Повертає false при збої. */
 function applyLayout(next, persist = true) {
+  const prev = layout;
+  try { return applyLayoutRaw(next, persist); }
+  catch (e) {
+    diagError(e, 'applyLayout:' + DIAG.stage);
+    layout = prev;
+    try { syncLayout(); buildStatic(); } catch (e2) { diagError(e2, 'rollback'); }
+    diagStage('rollback');
+    return false;
+  }
+}
+function applyLayoutRaw(next, persist) {
+  diagStage('applyLayout');
   const deskKey = d => (d ? `${d.id}:${d.x},${d.y},${d.it.rot || 0}` : '');
   const before = new Map(robots.map(r => [r, deskKey(r.desk)]));
   layout = next;
+  diagStage('syncLayout');
   syncLayout();
   for (const r of robots) {
     if (r.busy) continue;   // сценка «Звільнити» керує сама
@@ -5454,8 +5507,11 @@ function applyLayout(next, persist = true) {
     } else { r.clearTasks(); r.pose = 'stand'; r.cup = null; }
   }
   if (cat.state === 'walk' || cat.state === 'sleep') { cat.path = []; cat.next = null; cat.moving = false; cat.state = 'sit'; cat.t = rand(0.4, 1.2); }
+  diagStage('buildStatic');
   buildStatic();
+  diagStage('store');
   if (persist) LAY.store(localStorage, layout);
+  diagStage('applied');
   return true;
 }
 function commitItem(item) {
@@ -5517,7 +5573,10 @@ function editUp() {
   if (!d) return false;
   edit.drag = null;
   if (!d.moved) return false;
-  if (d.ok) { commitItem(d.it); Sound.play('pop', { gesture: true }); editNote('Переставлено: ' + LAY.TYPES[d.it.type].name); refreshEditor(); return true; }
+  if (d.ok) {
+    if (!commitItem(d.it)) { editCommitFailed(); return false; }
+    editSound(); editNote('Переставлено: ' + LAY.TYPES[d.it.type].name); refreshEditor(); return true;
+  }
   editNote('Не можна: ' + d.reason, true);
   if (isStaticItem(d.it)) buildStatic();
   return false;
@@ -5564,12 +5623,23 @@ function editStartPlace(type, v = 0) {
   refreshEditor();
   return edit.place;
 }
+function editCommitFailed() {
+  editNote('Не вдалося застосувати планування — зміну скасовано (деталі в консолі та ai-office-diag)', true);
+  refreshEditor();
+}
+/** Звук підтвердження: збій аудіо ніколи не переривав розміщення. */
+function editSound() {
+  diagStage('sound');
+  try { Sound.play('pop', { gesture: true }); } catch (e) { diagError(e, 'sound'); }
+}
 function editPlaceCommit() {
   const pl = edit.place;
   if (!pl) return false;
   if (!editCheck(pl)) { editNote('Тут не можна: ' + pl.reason, true); return false; }
-  commitItem(pl.it); edit.sel = pl.it.id; edit.place = null;
-  Sound.play('pop', { gesture: true });
+  diagStage('editPlaceCommit');
+  if (!commitItem(pl.it)) { editCommitFailed(); return false; }   // збій: планування відкочено, предмет лишається в руці
+  edit.sel = pl.it.id; edit.place = null;
+  editSound();
   editNote((pl.lifted ? 'Переставлено: ' : 'Додано: ') + LAY.TYPES[pl.it.type].name);
   refreshEditor();
   return true;
@@ -5620,7 +5690,8 @@ function editDelete() {
   if (LAY.isDesk(it) && DESKS.length <= robots.length) { editNote('Кожному агентові потрібен стіл — спершу приберіть агента', true); return false; }
   const next = cloneLayout(layout);
   next.items = next.items.filter(o => o.id !== it.id);
-  applyLayout(next); edit.sel = null;
+  if (!applyLayout(next)) { editCommitFailed(); return false; }
+  edit.sel = null;
   editNote('Видалено: ' + LAY.TYPES[it.type].name);
   refreshEditor();
   return true;
@@ -5682,6 +5753,7 @@ function refreshEditor() {
   const mv = $('#edMove');   // v2.6: інструмент «Перемістити / Підняти»
   mv.classList.toggle('on', edit.tool === 'move');
   mv.textContent = edit.tool === 'move' ? '✋ Перемістити: увімк (клік — узяти)' : '✋ Перемістити / Підняти';
+  $('#edCam').classList.toggle('on', edit.tool === 'cam');
   const deskSel = !!t && !!t.desk && !edit.place;
   $('#edAgentRow').classList.toggle('hidden', !deskSel);
   if (deskSel) {
@@ -5766,6 +5838,14 @@ function drawEditorOverlay() {
   c.restore();
 }
 /** v2.6: інструмент «Перемістити / Підняти» (кнопка або M). */
+/** v3.1: інструмент «🎥 Камера» в редакторі: ЛКМ-перетягування рухає камеру (працює і в шпалерах). */
+function setCamTool(on) {
+  edit.tool = on ? 'cam' : 'select';
+  if (on && !edit.on) setEditor(true);
+  editNote(on ? 'Камера: перетягніть сцену лівою кнопкою · Esc — вийти' : 'Інструмент: вибір і перетягування');
+  refreshEditor();
+  return edit.tool;
+}
 function setMoveTool(on) {
   edit.tool = on ? 'move' : 'select';
   if (on && !edit.on) setEditor(true);
@@ -5778,6 +5858,7 @@ function setMoveTool(on) {
 const camKeys = new Map();
 let spaceHeld = false;
 const CAM_KEYS = { a: -1, A: -1, 'ф': -1, 'Ф': -1, d: 1, D: 1, 'в': 1, 'В': 1 };
+const CAM_STEP = 64;         // v3.1: крок кнопок ← / → (світові px)
 const CAM_KEY_SPEED = 240;   // світових px/с
 function updateCamKeys(dt) {
   if (!camKeys.size) return 0;
@@ -5787,11 +5868,21 @@ function updateCamKeys(dt) {
 }
 window.addEventListener('keyup', e => { camKeys.delete(e.key); if (e.key === ' ') spaceHeld = false; });
 window.addEventListener('blur', () => { camKeys.clear(); spaceHeld = false; });
+/** v3.1: чи дозволені «неявні» жести камери (перетягування по порожньому, права/середня кнопка, Пробіл, коліщатко).
+ *  У Wallpaper Engine миша й коліщатко надходять із робочого столу (рамка виділення, перетягування іконок, прокрутка),
+ *  тому там камера рухається лише явно: кнопки ← / → / «До офісу» та інструмент «🎥 Камера» в редакторі. */
+function implicitCamOk() { return !wallpaperOn(); }
+/** Чи цей натиск миші починає панораму камери. Чиста функція (тестується). */
+function camPanStarts(button, hitsSomething) {
+  if (edit.on && edit.tool === 'cam' && button === 0) return true;          // явний інструмент камери — скрізь
+  if (!implicitCamOk()) return false;                                        // шпалери: жодних неявних жестів
+  return button === 1 || button === 2 || (button === 0 && edit.on && spaceHeld) || (button === 0 && !edit.on && !hitsSomething);
+}
 screenCv.addEventListener('mousedown', e => {
-  const pan = e.button === 1 || e.button === 2 || (e.button === 0 && edit.on && spaceHeld);
-  if (pan || (e.button === 0 && !edit.on && !hitTest(...Object.values(toWorld(e.clientX, e.clientY))))) {
+  const pan = camPanStarts(e.button, edit.on ? true : !!hitTest(...Object.values(toWorld(e.clientX, e.clientY))));
+  if (pan) {
     cam.drag = { sx: e.clientX, cx: cam.x, moved: false, button: e.button };   // v2.6: перетягування сцени — панорама
-    if (pan) e.preventDefault();
+    e.preventDefault();
     return;
   }
   if (!edit.on || e.button !== 0) return;
@@ -5814,6 +5905,7 @@ window.addEventListener('mouseup', () => {
   if (edit.on) editUp();
 });
 screenCv.addEventListener('wheel', e => {   // коліщатко — огляд лаунжу й сусідньої будівлі
+  if (!implicitCamOk()) return;   // v3.1: у шпалерах прокрутка робочого столу камеру не рухає
   e.preventDefault();
   const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
   panCamera(clamp(d, -240, 240) * 0.35 * (window.devicePixelRatio || 1) / S * 2);
@@ -5827,7 +5919,7 @@ screenCv.addEventListener('contextmenu', e => {   // правий клік у р
 screenCv.addEventListener('dblclick', e => {
   if (edit.on) return;
   const p = toWorld(e.clientX, e.clientY), h = hitTest(p.x, p.y);
-  if (h && h.kind === 'robot') camFollow(h.r);
+  if (h && h.kind === 'robot') { if (implicitCamOk()) camFollow(h.r); }   // v3.1: у шпалерах подвійний клік із стола камеру не чіпає
   else if (!h && !itemAt(p.x, p.y) && settings.collapsed) setCollapsed(false);   // v3.0: порожнє місце — повернути панель
 });
 window.addEventListener('keydown', e => {
@@ -5844,6 +5936,7 @@ window.addEventListener('keydown', e => {
   else if (k === 'Escape') {
     // v2.7: Esc миттєво скидає активний вибір (предмет у курсорі / у руці / виділення); без вибору — вимикає «Перемістити»
     if (!editClearSelection() && edit.tool === 'move') setMoveTool(false);
+    else if (edit.tool === 'cam') setCamTool(false);
   }
 });
 $('#edToggle').onclick = () => setEditor(!edit.on);
@@ -5852,6 +5945,7 @@ $('#edVariant').onclick = () => editVariant();
 $('#edDelete').onclick = () => editDelete();
 $('#edCancel').onclick = () => editClearSelection();   // v2.7
 $('#edMove').onclick = () => setMoveTool(edit.tool !== 'move');
+$('#edCam').onclick = () => setCamTool(edit.tool !== 'cam');
 $('#edAgent').onchange = e => editBindAgent(e.target.value);
 for (const b of document.querySelectorAll('#edFloor .btn')) b.onclick = () => editStyle('floor', b.dataset.v);
 for (const b of document.querySelectorAll('#edWall .btn')) b.onclick = () => editStyle('wall', b.dataset.v);
@@ -5961,6 +6055,8 @@ function setVoenkomat(on) {
 $('#vkToggle').onclick = () => setVoenkomat(!vkOn());
 $('#camVK').onclick = () => camShow('vk');
 $('#camHome').onclick = () => camShow('home');
+$('#camLeft').onclick = () => panCamera(-CAM_STEP);    // v3.1: явне керування камерою (працює і в шпалерах)
+$('#camRight').onclick = () => panCamera(CAM_STEP);
 
 // ==========================================================================
 //   v3.0: РЕЖИМ ЖИВИХ ШПАЛЕР (Wallpaper Engine)

@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8">
-<title>AI OFFICE v3.0</title>
+<title>AI OFFICE v3.1</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
   html, body { margin: 0; height: 100%; background: #120e1a; overflow: hidden; user-select: none;
@@ -169,6 +169,7 @@
     background-image: repeating-linear-gradient(90deg, rgba(255,255,255,.28) 0 2px, transparent 2px 8px, rgba(0,0,0,.22) 8px 10px);
     box-shadow: inset 0 -3px 0 rgba(0,0,0,.25), inset 0 2px 0 rgba(255,255,255,.35); transition: width .4s steps(8); }
   .sm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(124px, 1fr)); gap: 6px; }
+  .sm-src { margin-top: 6px; font-size: 11px; opacity: .85; }
   .sm-cell { border: 2px solid #d8b47a; background: #fffaea; padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; }
   .sm-cell b { font-size: 16px; color: var(--ink); letter-spacing: .5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .sm-cell span { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .3px; }
@@ -206,7 +207,7 @@
 <button id="wpGear" class="btn hidden" title="Відкрити панель керування">⚙️</button>
 <div id="panel">
   <div class="ph">
-    <span class="title">⚙ AI OFFICE <small>v3.0</small></span>
+    <span class="title">⚙ AI OFFICE <small>v3.1</small></span>
     <span id="conn" class="off" title="Стан локального трекера">● офлайн</span>
     <span id="winbtns">
       <button class="btn" id="wMin" title="Згорнути вікно">_</button>
@@ -262,6 +263,7 @@
       <button class="btn" id="edDelete" title="Видалити (Delete)">🗑 Видалити</button>
     </div>
     <div class="seg row2"><button class="btn" id="edCancel" title="Прибрати предмет із курсора / зняти виділення, не вимикаючи редактор (Esc)">🚫 Скасувати вибір</button></div>
+    <div class="seg row2"><button class="btn" id="edCam" title="Камера: перетягніть сцену лівою кнопкою (працює і в шпалерах)">🎥 Камера</button></div>
     <div class="seg row2"><button class="btn" id="edMove" title="Перемістити / підняти: клік по предмету — узяти в руку, ще клік — поставити (M)">✋ Перемістити / Підняти</button></div>
     <div id="edAgentRow" class="hidden">
       <div class="addrow row2"><span>Стіл агента:</span><select id="edAgent" title="Закріпити стіл за агентом"></select></div>
@@ -344,6 +346,10 @@
     <div class="seg row2">
       <button class="btn" id="camVK" title="Плавно показати сусідню будівлю">👀 Показати Воєнкомат</button>
       <button class="btn" id="camHome" title="Камера — назад до офісу (Home)">⌂ До офісу</button>
+    </div>
+    <div class="seg row2">
+      <button class="btn" id="camLeft" title="Камера вліво">←</button>
+      <button class="btn" id="camRight" title="Камера вправо">→</button>
     </div>
 
     <div class="sec">Режим шпалер</div>

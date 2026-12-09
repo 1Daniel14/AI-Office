@@ -5,7 +5,7 @@ setlocal
 rem Релізний пакет «під ключ»: release\AI-Office-v<VER>\ + release\AI-Office-v<VER>.zip
 rem   build_release.bat          - зібрати EXE, лише якщо його немає або він старший за вихідні файли
 rem   build_release.bat rebuild  - завжди перезібрати EXE
-set "VER=3.0"
+set "VER=3.1"
 set "NAME=AI-Office-v%VER%"
 set "OUT=release\%NAME%"
 set "ZIP=release\%NAME%.zip"
@@ -52,7 +52,7 @@ if errorlevel 1 goto :fail
 if not exist "%ZIP%" goto :fail
 
 echo === Перевірка архіву ===
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Add-Type -AssemblyName System.IO.Compression.FileSystem; $z = [IO.Compression.ZipFile]::OpenRead((Resolve-Path '%ZIP%')); $names = $z.Entries | ForEach-Object { $_.FullName -replace '\\', '/' }; $z.Dispose(); $need = 'AI-Office.exe','project.json','index.html','game.js','sound.js','editor.js','progression.js','dialogues.json','README.md','integrations/setup.js','integrations/claude/ai_office_hook.js','integrations/gemini/ai_office_hook.js','integrations/browser-extension/manifest.json','1_Увімкнути_фоновий_трекер.bat','2_Вимкнути_автозапуск.bat','3_Підключити_CLI_(Claude_і_Gemini).bat','ЯК_ЗАПУСТИТИ.txt'; $miss = $need | Where-Object { ('%NAME%/' + $_) -notin $names }; if ($miss) { 'БРАКУЄ: ' + ($miss -join ', '); exit 1 }; 'У архіві ' + $names.Count + ' записів, усі потрібні файли на місці.'"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Add-Type -AssemblyName System.IO.Compression.FileSystem; $z = [IO.Compression.ZipFile]::OpenRead((Resolve-Path '%ZIP%')); $names = $z.Entries | ForEach-Object { $_.FullName -replace '\\', '/' }; $z.Dispose(); $need = 'AI-Office.exe','project.json','index.html','game.js','sound.js','editor.js','progression.js','dialogues.json','README.md','integrations/setup.js','integrations/claude/ai_office_hook.js','integrations/gemini/ai_office_hook.js','integrations/codex/ai_office_hook.js','integrations/antigravity/ai_office_hook.js','integrations/browser-extension/manifest.json','1_Увімкнути_фоновий_трекер.bat','2_Вимкнути_автозапуск.bat','3_Підключити_CLI_(Claude_і_Gemini).bat','ЯК_ЗАПУСТИТИ.txt'; $miss = $need | Where-Object { ('%NAME%/' + $_) -notin $names }; if ($miss) { 'БРАКУЄ: ' + ($miss -join ', '); exit 1 }; 'У архіві ' + $names.Count + ' записів, усі потрібні файли на місці.'"
 if errorlevel 1 goto :fail
 
 for %%z in ("%ZIP%") do echo.& echo Готово: %%~fz  (%%~zz байт)

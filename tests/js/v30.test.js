@@ -168,10 +168,10 @@ test('project.json для Wallpaper Engine, кнопки панелі, марк�
   }
   const manifest = JSON.parse(read('integrations/browser-extension/manifest.json'));
   assert.equal(manifest.browser_specific_settings.gecko.id, 'ai-office-tracker@local');
-  assert.equal(manifest.version, '3.0');
-  assert.match(read('game.js'), /const VERSION = '3\.0'/);
-  assert.match(html, /AI OFFICE v3\.0/);
-  assert.match(read('tracker.py'), /__version__ = "3\.0"/);
-  assert.match(read('CHANGELOG.md'), /^# Історія змін AI Office\s+## 3\.0/);
+  assert.equal(manifest.version, '3.1');
+  assert.match(read('game.js'), /const VERSION = '3\.1'/);
+  assert.match(html, /AI OFFICE v3\.1/);
+  assert.match(read('tracker.py'), /__version__ = "3\.1"/);
+  assert.match(read('CHANGELOG.md'), /^# Історія змін AI Office\s+## 3\.1/);
   assert.match(read('README.md'), /Wallpaper Engine/);
 });

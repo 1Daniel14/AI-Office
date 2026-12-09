@@ -41,6 +41,7 @@
   (8765–8775); шпалери з `?wallpaper=1` не надсилають heartbeat; `#pairReset` → `POST /api/pair/reset`.
   Панель у шпалерах: `#wpGear` (⚙️, видно лише з `body.wallpaper`, коли панель схована) і властивість `show_panel`;
   відкрита панель у шпалерах — `PANEL_FPS` (60), інакше 30. H і подвійний клік у Wallpaper Engine не працюють (Windows).
+  v3.1: `applyLayout()` — транзакція з відкатом (`applyLayoutRaw` + `diagStage()`/`diagError()`, `ai-office-diag`); малювання ліній — `pxLine()` (`line()` — лише репліки).
 - `project.json` (v3.0) — опис шпалер Wallpaper Engine (тип `web`, `index.html?wallpaper=1`, властивості сезон / погода /
   час доби / Воєнкомат / звук / `show_panel`). До EXE не потрапляє.
 - `editor.js` (v2.5–2.7) — модель планування без DOM (`AIOfficeLayout`): каталог `TYPES` (49 предметів, `CATEGORIES`, `lvl`), `defaultLayout()` (= офіс v2.4),
@@ -57,6 +58,8 @@
   Без такого сигналу `tool_start` без `task_start` — неявне фонове завдання (не змінювати).
 - `integrations/` — hooks Claude Code / Gemini CLI, браузерне розширення MV3 (див. `integrations/README.md`),
   майстер `integrations/setup.js` (меню — `setup_integrations.bat`).
+- Клієнти v3.1: `antigravity-hooks` → GEMINI ("Antigravity"), `codex-hooks` → GPT ("Codex") — джерело окремо від ключа агента (`SOURCE_AGENT`);
+  таймер лише від явного початку завдання; `EXPLICIT_SOURCES` мають watchdog 600 с; статистика — `by_source`, загальний час = об'єднання інтервалів. Hook-и завжди код 0.
 - Watchdog (v2.7): зайнята сесія без реальних ознак роботи понад `WATCHDOG_SILENCE` (90 с) закривається за останньою
   ознакою (`_watchdog()`, сесія `stalled` — наступна подія відкриває нове завдання). Не додавати винятків на кшталт
   «живий PID = працює вічно». Ручне скидання — `ActivityModel.reset_agent()` / `POST /api/reset` (лише self / local).

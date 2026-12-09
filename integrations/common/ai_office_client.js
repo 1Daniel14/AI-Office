@@ -64,7 +64,7 @@ function readStdinJson(limitBytes = 8 * 1024 * 1024, timeoutMs = 3000) {
 }
 
 /** POST /api/event. Повертає true/false, ніколи не кидає. */
-function sendEvent(event) {
+function sendEvent(event, opts = {}) {
   return new Promise(resolve => {
     const token = readToken();
     if (!token) { debug('немає api_token — трекер ще жодного разу не запускався?'); return resolve(false); }
@@ -78,7 +78,7 @@ function sendEvent(event) {
     const req = http.request({
       hostname: url.hostname, port: url.port || 80, path: url.pathname, method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Content-Length': body.length, 'X-AI-Office-Token': token },
-      timeout: TIMEOUT_MS,
+      timeout: opts.timeoutMs || TIMEOUT_MS,
     }, res => {
       res.resume();
       res.on('end', () => { debug(`${event.event} ${event.session_id} -> HTTP ${res.statusCode}`); resolve(res.statusCode === 200); });

@@ -38,6 +38,12 @@ const TARGETS = {
     plan: () => require('./gemini/install.js').plan,
     restart: 'Перезапустіть Gemini CLI, щоб hooks підхопилися.',
   },
+  codex: {   // v3.1: Codex -> агент GPT (hooks.json того самого формату); Antigravity — integrations/antigravity/install.js
+    title: 'Codex', cli: 'codex',
+    settings: path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'hooks.json'),
+    plan: () => require('./codex/install.js').plan,
+    restart: 'Перезапустіть Codex і виконайте /hooks, щоб переглянути й довіритися hook AI Office.',
+  },
 };
 
 const argv = process.argv.slice(2);

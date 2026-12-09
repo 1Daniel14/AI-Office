@@ -59,7 +59,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-__version__ = "3.0"
+__version__ = "3.1"
 IS_WIN = sys.platform == "win32"
 
 try:
@@ -158,6 +158,10 @@ normalize_name = act.normalize_name
 OWNER_RULES = {
     "claude-hooks": (re.compile(r"^claude(\.exe)?$", re.I), re.compile(r"claude", re.I)),
     "gemini-hooks": (re.compile(r"^gemini(\.exe)?$", re.I), re.compile(r"gemini", re.I)),
+    # v3.1: Antigravity (IDE / App / CLI) і Codex (CLI / застосунок / розширення VS Code); якщо власника не знайдено —
+    # сесія без PID (живучість невідома: завдання закриває Stop / Interrupt або watchdog для явних клієнтів)
+    "antigravity-hooks": (re.compile(r"^(antigravity|agy)(\.exe)?$", re.I), re.compile(r"antigravity|agy", re.I)),
+    "codex-hooks": (re.compile(r"^codex(\.exe)?$", re.I), re.compile(r"codex", re.I)),
 }
 NODE_NAMES = {"node", "node.exe", "bun", "bun.exe"}
 
@@ -395,10 +399,39 @@ def hooks_installed(settings_path: Path) -> dict:
     return {"file": True, "events": n}
 
 
+def hooks_installed_agy(path: Path) -> dict:
+    """v3.1: hooks.json Antigravity: {ім'я: {Подія: [обробники] | [{matcher, hooks: [...]}]}} — скільки подій мають AI Office."""
+    data = read_json(path, None)
+    if not isinstance(data, dict):
+        return {"file": path.is_file(), "events": 0}
+    n = 0
+    for entry in data.values():
+        if not isinstance(entry, dict):
+            continue
+        for groups in entry.values():
+            if not isinstance(groups, list):
+                continue
+            hs = []
+            for g in groups:
+                if isinstance(g, dict):
+                    hs += g["hooks"] if isinstance(g.get("hooks"), list) else [g]
+            if any(isinstance(h, dict) and HOOK_MARKER in str(h.get("command", "")) for h in hs):
+                n += 1
+    return {"file": True, "events": n}
+
+
+def codex_hooks_path() -> Path:
+    return Path(os.environ.get("CODEX_HOME") or (Path.home() / ".codex")) / "hooks.json"
+
+
 INTEGRATIONS = {
     # ключ: (джерело подій, людська назва, підказка як підключити)
     "claude": ("claude-hooks", "Claude Code", "setup_integrations.bat → 2, потім перезапустіть Claude Code"),
     "gemini": ("gemini-hooks", "Gemini CLI", "setup_integrations.bat → 3, потім перезапустіть Gemini CLI"),
+    "antigravity": ("antigravity-hooks", "Antigravity (→ Gemini)",
+                    "node integrations/antigravity/install.js --apply (Antigravity IDE / App / CLI), потім перезапустіть клієнт"),
+    "codex": ("codex-hooks", "Codex (→ GPT)",
+              "node integrations/codex/install.js --apply, потім у Codex виконайте /hooks і довіртесь hook AI Office"),
     "browser": ("browser", "Розширення браузера", "setup_integrations.bat → 4 (завантажити розширення)"),
 }
 
@@ -453,7 +486,8 @@ class IntegrationMonitor:
         if not force and now - self.scanned < SETTINGS_SCAN:
             return
         self.scanned = now
-        res = {k: hooks_installed(p) for k, p in self.settings_files.items()}
+        res = {k: (hooks_installed_agy(p) if k == "antigravity" else hooks_installed(p))
+               for k, p in self.settings_files.items()}
         with self.lock:
             self.configured = res
 
@@ -493,7 +527,7 @@ class IntegrationMonitor:
                 elif configured:
                     state, note = "configured", "очікування першої події"
                 else:
-                    state, note = "not_connected", "не підключено"
+                    state, note = "not_connected", "не підключено — немає даних"
                 out[key] = {"state": state, "label": label, "note": note, "hint": hint,
                             "configured": configured, "last_event": last_ok or None,
                             "last_event_ago": round(now - last_ok, 1) if last_ok else None,
@@ -582,7 +616,9 @@ class Tracker:
                 print(f"[{now_str()}] Статистика: закрито незавершених записів попереднього запуску: {closed}")
         if settings_files is None:
             settings_files = {"claude": claude_dir / "settings.json",
-                              "gemini": Path.home() / ".gemini" / "settings.json"}
+                              "gemini": Path.home() / ".gemini" / "settings.json",
+                              "antigravity": Path.home() / ".gemini" / "config" / "hooks.json",
+                              "codex": codex_hooks_path()}
         self.integrations = IntegrationMonitor(self.data_dir, settings_files)
         self.model.set_available("CLAUDE", "files", CLAUDE_HOLD, fallback and claude_dir.is_dir())
         for n in ("GEMINI", "GPT", "CLAUDE"):
