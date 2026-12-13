@@ -52,3 +52,7 @@
 (`Origin` / `Sec-Fetch-Site`), `/api/event` приймає лише з токеном; стороннім клієнтам (розширення,
 `file://`) статус віддається без заголовків вікон, шляхів файлів і списку сесій; завислі з'єднання
 закриваються через 15 с.
+
+## v3.1: Codex → GPT і Antigravity → Gemini
+Окремі інструкції: [`codex/README.md`](codex/README.md), [`antigravity/README.md`](antigravity/README.md).
+Джерело (клієнт) зберігається окремо від агента: `codex-hooks` → GPT («Codex»), `antigravity-hooks` → GEMINI («Antigravity»).

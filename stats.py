@@ -46,6 +46,10 @@ DAY = 86400.0
 
 LABELS = {"CLAUDE": "Claude", "GEMINI": "Gemini", "GPT": "ChatGPT"}
 DEFAULT_AGENTS = ("CLAUDE", "GEMINI", "GPT")
+# v3.1: людські назви джерел (клієнтів) для розбивки «за клієнтом»; невідомі джерела показуються як є
+SOURCE_LABELS = {"claude-hooks": "Claude Code", "gemini-hooks": "Gemini CLI", "antigravity-hooks": "Antigravity",
+                 "codex-hooks": "Codex", "event-api": "API подій", "browser": "Браузер", "files": "Файли ~/.claude",
+                 "window": "Вікно", "api": "API активності"}
 PERIODS = (("today", "Сьогодні"), ("week", "За 7 днів"), ("all_time", "За весь час"))
 
 SCHEMA = """
@@ -263,17 +267,17 @@ class StatsStore:
 
     # ------------------------------------------------------- агрегація --
     def _rows(self, now: float) -> list[tuple]:
-        """(agent, accuracy, start, end, tool_count, status, open) — закриті з бази + живі з пам'яті."""
+        """(agent, accuracy, start, end, tool_count, status, open, source) — закриті з бази + живі з пам'яті."""
         with closing(self._connect()) as c:
-            q = c.execute("SELECT agent, accuracy, start_ts, end_ts, tool_count, status FROM tasks "
+            q = c.execute("SELECT agent, accuracy, start_ts, end_ts, tool_count, status, source FROM tasks "
                           "WHERE status != 'active'")
-            rows = [r + (False,) for r in q.fetchall()]
+            rows = [r[:6] + (False, r[6]) for r in q.fetchall()]
         for k, t in self.open.items():
             # v2.7: сесійні завдання (не «~імпульсні» серії) — лише до останньої ознаки життя + LIVE_CAP
             end = now if k.startswith("~") else max(t["start"], min(now, t["last"] + LIVE_CAP))
-            rows.append((t["agent"], t["accuracy"], t["start"], end, t["tools"], "active", True))
+            rows.append((t["agent"], t["accuracy"], t["start"], end, t["tools"], "active", True, t["source"]))
         for t in self.orphans.values():     # v2.4: очікують підхоплення — час до останньої події вже відпрацьовано
-            rows.append((t["agent"], t["accuracy"], t["start"], t["last"], t["tools"], "active", False))
+            rows.append((t["agent"], t["accuracy"], t["start"], t["last"], t["tools"], "active", False, t["source"]))
         return rows
 
     @staticmethod
@@ -282,14 +286,16 @@ class StatsStore:
         order = sorted(agents, key=lambda n: (DEFAULT_AGENTS.index(n) if n in DEFAULT_AGENTS else 9, n))
         for name in order:
             by_agent[name] = {"iv": [], "session": 0.0, "exact": 0.0, "tools": 0, "durations": [],
-                              "completed": 0, "cancelled": 0, "error": 0, "active": False}
-        for agent, acc, start, end, tools, status, is_open in rows:
+                              "completed": 0, "cancelled": 0, "error": 0, "active": False, "src": {}}
+        for agent, acc, start, end, tools, status, is_open, source in rows:
             d = by_agent.get(agent)
             if d is None:
                 continue
             s, e = max(start, since), min(end, now)
+            sd = d["src"].setdefault(source or "?", {"iv": [], "completed": 0, "active": False})
             if e > s:
                 d["iv"].append((s, e))
+                sd["iv"].append((s, e))
                 d["session"] += e - s
                 if acc == "exact":
                     d["exact"] += e - s
@@ -297,8 +303,11 @@ class StatsStore:
                 d["tools"] += tools or 0
             if is_open:
                 d["active"] = True
+                sd["active"] = True
             elif end >= since and status in STATUSES:
                 d[status] += 1
+                if status == "completed":
+                    sd["completed"] += 1
                 if status == "completed":
                     d["durations"].append(max(0.0, end - start))
 
@@ -324,6 +333,13 @@ class StatsStore:
                 "exact_seconds": round(d["exact"], 1),
                 "active_now": d["active"],
                 "hourly": [round(v, 1) for v in hist],
+                # v3.1: розбивка за клієнтом (джерелом). work_seconds агента — ОБ'ЄДНАННЯ інтервалів усіх клієнтів
+                # (Codex 10:00–10:10 + ChatGPT 10:05–10:15 = 15 хв), тож сума клієнтів може бути більшою за нього.
+                "by_source": {src: {"label": SOURCE_LABELS.get(src.lstrip("~"), src),
+                                    "work_seconds": round(sum(e - s for s, e in merge_intervals(v["iv"])), 1),
+                                    "work_hms": fmt_hms(sum(e - s for s, e in merge_intervals(v["iv"]))),
+                                    "tasks_completed": v["completed"], "active_now": v["active"]}
+                              for src, v in sorted(d["src"].items())},
             }
         total = sum(a["work_seconds"] for a in out_agents.values())
         busy = sum(e - s for s, e in merge_intervals(all_iv))

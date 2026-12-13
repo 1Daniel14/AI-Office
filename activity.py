@@ -69,14 +69,22 @@ SOURCES = {
     # назва: (рівень довіри, пріоритет, людська назва)
     "claude-hooks": (EXACT, 3, "Claude Code hooks"),
     "gemini-hooks": (EXACT, 3, "Gemini CLI hooks"),
+    "antigravity-hooks": (EXACT, 3, "Antigravity"),   # v3.1: клієнт Antigravity -> агент GEMINI
+    "codex-hooks": (EXACT, 3, "Codex"),               # v3.1: клієнт Codex -> агент GPT
     "event-api": (EXACT, 2, "API подій"),
     "browser": (ESTIMATED, 2, "браузерне розширення"),
     "files": (ESTIMATED, 1, "~/.claude (файли)"),
     "window": (ESTIMATED, 1, "вікно (Enter/клік)"),
     "api": (ESTIMATED, 1, "API активності"),
 }
-SESSION_SOURCES = {"claude-hooks", "gemini-hooks", "event-api", "browser"}
-PERSIST_SOURCES = {"claude-hooks", "gemini-hooks"}     # сесії з PID, які варто відновлювати після перезапуску
+SESSION_SOURCES = {"claude-hooks", "gemini-hooks", "antigravity-hooks", "codex-hooks", "event-api", "browser"}
+PERSIST_SOURCES = {"claude-hooks", "gemini-hooks", "antigravity-hooks", "codex-hooks"}   # відновлюються після перезапуску
+# v3.1: джерело (клієнт) зберігається окремо від ключа агента: клієнт -> агент, чиє ім'я йому належить
+SOURCE_AGENT = {"antigravity-hooks": "GEMINI", "codex-hooks": "GPT"}
+# v3.1: клієнти з явними сигналами початку / завершення / скасування (Stop + USER_CANCELED, Interrupt): для них скасування
+# приходить подією, а аварія — через PID, тож тиша між подіями (довга генерація, довгий інструмент) — не ознака зупинки
+EXPLICIT_SOURCES = {"antigravity-hooks", "codex-hooks"}
+WATCHDOG_SILENCE_EXPLICIT = 600.0   # v3.1: watchdog для EXPLICIT_SOURCES (замість 90 с); не нескінченність
 
 # --- таймінги (с) ---
 EXACT_SUPPRESS = 120.0       # після останньої сесійної події імпульсні джерела ще ігноруються
@@ -162,7 +170,7 @@ class Session:
     __slots__ = ("id", "agent", "source", "pid", "pid_ctime", "transcript", "created", "last_event", "last_ts",
                  "task_active", "task_started", "tools", "waiting", "thinking", "detail", "client", "ended",
                  "error_at", "error_detail", "tool_seq", "closed_tools", "subagents", "implicit", "probed",
-                 "last_real", "stalled")
+                 "last_real", "stalled", "task_id", "model")
 
     def __init__(self, sid: str, agent: str, source: str, now: float):
         self.id, self.agent, self.source = sid, agent, source
@@ -189,6 +197,8 @@ class Session:
         self.probed = 0.0              # mtime транскрипту, який уже перевірено зондом
         self.last_real = 0.0           # v2.7: остання РЕАЛЬНА ознака роботи (час події, не прийому)
         self.stalled = False           # v2.7: завдання закрив watchdog — наступна подія роботи відкриє нове
+        self.task_id = ""              # v3.1: ідентифікатор поточного завдання (turn_id), якщо клієнт його надає
+        self.model = ""                # v3.1: модель — лише якщо клієнт підтвердив її сам
 
     @property
     def priority(self) -> int:
@@ -232,6 +242,7 @@ class Session:
                 "last_event": self.last_event, "last_ts": self.last_ts, "last_real": self.last_real,
                 "task_active": self.task_active,
                 "task_started": self.task_started, "detail": self.detail, "client": self.client,
+                "task_id": self.task_id, "model": self.model,
                 "tools": [[k, v[0], v[1]] for k, v in self.tools.items()],
                 "subagents": [[k, v[0], v[1]] for k, v in self.subagents.items()]}
 
@@ -434,7 +445,7 @@ class ActivityModel:
         etype = data.get("event") or data.get("type")
         if etype not in EVENT_TYPES:
             raise EventError(f"event: одне з {sorted(EVENT_TYPES)}")
-        agent = normalize_name(data.get("agent"))
+        agent = normalize_name(data.get("agent") or SOURCE_AGENT.get(data.get("source")))
         if not agent:
             raise EventError("agent: очікується ім'я 1-16 символів [A-Z0-9_- ]")
         sid = data.get("session_id") or data.get("session")
@@ -443,6 +454,11 @@ class ActivityModel:
         source = data.get("source") or "event-api"
         if source not in SESSION_SOURCES:
             raise EventError(f"source: одне з {sorted(SESSION_SOURCES)}")
+        if source in SOURCE_AGENT and agent != SOURCE_AGENT[source]:
+            raise EventError(f"source {source} належить агенту {SOURCE_AGENT[source]}")
+        task_id = data.get("task_id")
+        task_id = task_id if isinstance(task_id, str) and SESSION_RE.match(task_id) else ""
+        model = clean_text(data.get("model"), 40) if isinstance(data.get("model"), str) else ""
         event_id = data.get("event_id")
         if event_id is not None and (not isinstance(event_id, str) or not SESSION_RE.match(event_id)):
             raise EventError("event_id: 1-128 символів [A-Za-z0-9_-.:]")
@@ -527,8 +543,13 @@ class ActivityModel:
                 s.transcript = transcript
             if isinstance(data.get("client"), str):
                 s.client = clean_text(data.get("client"), 24)
+            if model:
+                s.model = model
 
             late = ts < s.last_ts - LATE_TOLERANCE
+            if (etype in ("task_end", "task_cancel") and task_id and s.task_id and task_id != s.task_id
+                    and s.task_active):
+                late = True        # v3.1: кінець ІНШОГО (старого) завдання не закриває поточне
             real = etype in REAL_EVENTS or (etype == "heartbeat" and busy is True)
             if etype in LIFECYCLE_EVENTS:
                 s.stalled = False
@@ -561,6 +582,7 @@ class ActivityModel:
                     # було перерване без жодної події — напр. Esc під час генерації)
                     restart = was_busy
                     s.task_active, s.task_started, s.implicit = True, ts, False
+                    s.task_id = task_id
                     s.tools.clear()
                     s.waiting = s.thinking = False
                     s.error_at = 0.0
@@ -758,7 +780,7 @@ class ActivityModel:
         if not s.busy:
             return False
         last = self._last_real(s, now, mtime)
-        if now - last <= WATCHDOG_SILENCE:
+        if now - last <= (WATCHDOG_SILENCE_EXPLICIT if s.source in EXPLICIT_SOURCES else WATCHDOG_SILENCE):
             return False
         was_busy = s.busy
         s.end_task()
@@ -819,7 +841,7 @@ class ActivityModel:
         """Сесії, які варто відновити після перезапуску трекера (hooks із відомим PID)."""
         with self.lock:
             self.dirty = False
-            return [s.to_dict() for s in self.sessions.values() if s.source in PERSIST_SOURCES and s.pid]
+            return [s.to_dict() for s in self.sessions.values() if s.source in PERSIST_SOURCES and (s.pid or s.source in EXPLICIT_SOURCES)]
 
     def restore(self, items) -> int:
         """Відновлює сесії, чиї процеси-власники досі живі. Повертає кількість відновлених."""
@@ -832,9 +854,12 @@ class ActivityModel:
                 try:
                     sid, agent, source, pid = d["id"], normalize_name(d["agent"]), d["source"], d.get("pid")
                     if (not isinstance(sid, str) or not SESSION_RE.match(sid) or not agent
-                            or source not in PERSIST_SOURCES or not isinstance(pid, int) or sid in self.sessions):
+                            or source not in PERSIST_SOURCES or sid in self.sessions
+                            or (not isinstance(pid, int) and source not in EXPLICIT_SOURCES)):
                         continue
-                    alive = self.pid_alive(pid, d.get("pid_ctime")) if self.pid_alive is not None else None
+                    # v3.1: клієнти без відомого PID (застосунок / IDE) — живучість невідома, завдання чекає першої події
+                    alive = (self.pid_alive(pid, d.get("pid_ctime"))
+                             if self.pid_alive is not None and isinstance(pid, int) else None)
                     if alive is not True:
                         if alive is False:
                             self.restore_dead.add(sid)
@@ -857,11 +882,13 @@ class ActivityModel:
                     s.task_started = d.get("task_started") if s.task_active else None
                     s.detail = clean_text(d.get("detail"), 60)
                     s.client = clean_text(d.get("client"), 24)
+                    s.task_id, s.model = clean_text(d.get("task_id"), 128), clean_text(d.get("model"), 40)
                     for k, name, t in (d.get("tools") or [])[:MAX_SUBAGENTS]:
                         s.tools[str(k)] = (clean_text(name, 40), float(t))
                     for k, name, t in (d.get("subagents") or [])[:MAX_SUBAGENTS]:
                         s.subagents[str(k)] = (clean_text(name, 40), float(t))
-                    if s.busy and now - max(s.last_real, s.last_event) > WATCHDOG_SILENCE:
+                    if s.busy and now - max(s.last_real, s.last_event) > (
+                            WATCHDOG_SILENCE_EXPLICIT if source in EXPLICIT_SOURCES else WATCHDOG_SILENCE):
                         # v2.7: живий, але простоюючий процес (термінал / VS Code) — не генерація: без свіжої
                         # події завдання не відновлюємо (незакритий рядок stats.db закриється за останньою подією)
                         s.end_task()
@@ -893,6 +920,7 @@ class ActivityModel:
             a.browser_busy_at = now
 
         state, started, detail, source, conf, tool = IDLE, None, "", None, None, ""
+        client = model = ""
         est_driver = None
         last_event = max([s.last_event for s in sessions] + [a.last_exact or 0.0]) or None
         background = sum(len(s.subagents) for s in sessions)
@@ -901,6 +929,7 @@ class ActivityModel:
             state = best.state()
             started = min(s.started() for s in active)
             detail = best.detail
+            client, model = best.client, best.model
             if best.tools:
                 tool = next(reversed(best.tools.values()))[0]
             top = max(active, key=lambda s: s.priority)
@@ -969,6 +998,11 @@ class ActivityModel:
             "tool": tool,
             # --- v2.1.1 ---
             "subagents": background,
+            # --- v3.1: клієнт (джерело) окремо від агента; модель — лише підтверджена самим клієнтом ---
+            "client": client,
+            "model": model,
+            "active_sources": sorted({SOURCES[s.source][2] for s in active}),
+            "agent_sources": sorted({SOURCES[s.source][2] for s in sessions if s.source != "browser"}),
         }
 
     def snapshot(self) -> dict:

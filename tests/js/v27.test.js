@@ -215,7 +215,7 @@ test('камера: подвійний клік — стеження за пер
   g.run('setEditor(true); camKeys.set("d", 1)'); const c0 = g.run('cam.x'); step(g, 0.5); g.run('camKeys.clear()');
   assert.ok(g.run('cam.x') > c0 || g.run('cam.x') === g.run('camClamp(1e9)'));
   const src = read('game.js');
-  assert.match(src, /e\.button === 1 \|\| e\.button === 2 \|\| \(e\.button === 0 && edit\.on && spaceHeld\)/, 'ПКМ / СКМ / Пробіл+ЛКМ');
+  assert.match(src, /button === 1 \|\| button === 2 \|\| \(button === 0 && edit\.on && spaceHeld\)/, 'ПКМ / СКМ / Пробіл+ЛКМ');
   assert.match(src, /addEventListener\('dblclick'/);
 });
 
